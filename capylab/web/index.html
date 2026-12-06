@@ -153,7 +153,7 @@ function draw() {
   document.getElementById('log').innerHTML = run.events.slice().reverse().map(e => `<div><b>${e.t}s</b> ${esc(e.msg)}</div>`).join('');
 }
 function detail(n) {
-  const g = n.gate, rows = n.runs.map(r => `<tr><td>${r.seed}</td><td>${r.ok ? r.val.toFixed(4) : 'fail'}</td><td>${r.train_s ?? ''}</td></tr>`).join('');
+  const g = n.gate, rows = n.runs.map(r => `<tr><td>${esc(r.seed)}</td><td>${r.ok ? (+r.val).toFixed(4) : 'fail'}</td><td>${esc(r.train_s)}</td></tr>`).join('');
   document.getElementById('detail').innerHTML = `<h2>${esc(n.name)} · ${esc(n.title)}</h2>
     <span class="tag" style="background:${COL[n.status]}">${n.status.replace('_', ' ')}</span> <small>depth ${n.depth} · snapshot ${esc(n.snapshot || '')}</small>
     <p>${esc(n.hypothesis)}</p>
