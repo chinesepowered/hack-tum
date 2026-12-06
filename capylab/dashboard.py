@@ -1,4 +1,5 @@
 """Live Capy Lab dashboard, served from Modal:  modal deploy capylab/dashboard.py"""
+import math
 import pathlib
 
 import modal
@@ -7,6 +8,16 @@ app = modal.App("capy-lab-dashboard")
 image = (modal.Image.debian_slim(python_version="3.12").pip_install("fastapi[standard]")
          .add_local_dir(pathlib.Path(__file__).parent / "web", "/web"))
 board = modal.Dict.from_name("capy-lab-runs", create_if_missing=True)
+
+
+def _clean(x):
+    if isinstance(x, float):
+        return x if math.isfinite(x) else None
+    if isinstance(x, dict):
+        return {k: _clean(v) for k, v in x.items()}
+    if isinstance(x, list):
+        return [_clean(v) for v in x]
+    return x
 
 
 @app.function(image=image, min_containers=0, scaledown_window=600)
@@ -31,14 +42,14 @@ def web():
     @api.get("/api/samples")
     def samples():
         try:
-            return board["__samples__"]
+            return _clean(board["__samples__"])
         except KeyError:
             return {}
 
     @api.get("/api/run/{run_id}")
     def run(run_id: str):
         try:
-            return board[run_id]
+            return _clean(board[run_id])
         except KeyError:
             raise HTTPException(404)
 
