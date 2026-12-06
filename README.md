@@ -74,6 +74,7 @@ Half of what the greedy agent wrote into its history as "this helped" did not su
 - **Capy Lab did not reach a lower loss.** Mean hidden-test loss was 1.717 for the tree and 1.688 for greedy. Greedy spends one GPU run per idea and Capy Lab spends up to four, so greedy tries more ideas in the same budget. Both cut test loss by about 20% from the 2.12 baseline. What Capy Lab buys with that compute is a log where every accepted line is true.
 - **"Did not replicate" is not "harmful".** It means the edit failed the test on 4 fresh seeds. Some of those edits may have small real effects the audit could not resolve.
 - **The greedy runs are not all the same length.** The first used a 40-run budget, and two stopped early (46 and 54 runs) when the model API returned empty answers. Two tree runs overshot 60 (61 and 67 runs), a budget bug that is now fixed. The replication rate is per accepted edit, so it does not depend on run length.
+- **Context length is part of the search.** The harness scores the second half of each window at the model's own context length, so an edit that changes context length is scored on a different set of positions than its parent.
 - **One task, four runs per arm.** The method is general; this evidence is for one small language-modelling task.
 
 ## Architecture

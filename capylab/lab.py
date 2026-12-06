@@ -53,6 +53,7 @@ class Lab:
         self.app = modal.App.lookup(APP_NAME, create_if_missing=True)
         self.board = modal.Dict.from_name("capy-lab-runs", create_if_missing=True)
         self.pool = ThreadPoolExecutor(32)
+        self.seed_pool = ThreadPoolExecutor(32)  # separate from pool: evaluate() runs inside pool and waits on seeds
         self.state = {"run_id": f"{mode}-{time.strftime('%m%d-%H%M%S')}-{uuid.uuid4().hex[:4]}", "mode": mode,
                       "cfg": cfg, "status": "running", "gpu_runs": 0, "nodes": {}, "events": [], "t0": time.time()}
         self.cfg = cfg
@@ -137,7 +138,7 @@ class Lab:
     def evaluate(self, node, seeds):
         with self.lock:
             self.state["gpu_runs"] += len(seeds)
-        runs = list(self.pool.map(lambda s: self.run_seed(node["snapshot"], s), seeds))
+        runs = list(self.seed_pool.map(lambda s: self.run_seed(node["snapshot"], s), seeds))
         node["runs"] += runs
         ok = [r["val"] for r in node["runs"] if r.get("ok")]
         node["val_mean"] = statistics.mean(ok) if ok else None
