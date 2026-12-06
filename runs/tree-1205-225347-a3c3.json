@@ -1,0 +1,1117 @@
+{
+ "run_id": "tree-1205-225347-a3c3",
+ "mode": "tree",
+ "cfg": {
+  "budget": 60,
+  "k": 4,
+  "n_seeds": 4,
+  "alpha": 0.05,
+  "budget_s": 30,
+  "gpus": 6
+ },
+ "status": "done",
+ "gpu_runs": 60,
+ "nodes": {
+  "n0": {
+   "id": "n0",
+   "name": "Mochi",
+   "parent": null,
+   "title": "Baseline",
+   "hypothesis": "Unmodified starting point.",
+   "code": "\"\"\"Editable research surface. The agent may rewrite anything in this file.\n\nContract: train(data, vocab_size, budget_s, seed, device) -> nn.Module\n  - data: 1-D LongTensor of training tokens (char ids)\n  - the returned model maps idx (B, T) -> logits (B, T, vocab_size)\n  - the model must expose an int attribute `block_size` (max context length)\n  - training must finish within budget_s seconds of wall clock\n\"\"\"\nimport math\nimport time\n\nimport torch\nimport torch.nn as nn\nimport torch.nn.functional as F\n\nN_LAYER, N_HEAD, N_EMBD, BLOCK, BATCH, LR = 4, 4, 128, 128, 64, 3e-4\n\n\nclass Block(nn.Module):\n    def __init__(self):\n        super().__init__()\n        self.ln1 = nn.LayerNorm(N_EMBD)\n        self.attn = nn.MultiheadAttention(N_EMBD, N_HEAD, batch_first=True)\n        self.ln2 = nn.LayerNorm(N_EMBD)\n        self.mlp = nn.Sequential(nn.Linear(N_EMBD, 4 * N_EMBD), nn.GELU(), nn.Linear(4 * N_EMBD, N_EMBD))\n\n    def forward(self, x, mask):\n        h = self.ln1(x)\n        x = x + self.attn(h, h, h, attn_mask=mask, need_weights=False)[0]\n        return x + self.mlp(self.ln2(x))\n\n\nclass GPT(nn.Module):\n    def __init__(self, vocab_size):\n        super().__init__()\n        self.block_size = BLOCK\n        self.tok = nn.Embedding(vocab_size, N_EMBD)\n        self.pos = nn.Embedding(BLOCK, N_EMBD)\n        self.blocks = nn.ModuleList([Block() for _ in range(N_LAYER)])\n        self.ln = nn.LayerNorm(N_EMBD)\n        self.head = nn.Linear(N_EMBD, vocab_size)\n\n    def forward(self, idx):\n        T = idx.shape[1]\n        x = self.tok(idx) + self.pos(torch.arange(T, device=idx.device))\n        mask = torch.triu(torch.ones(T, T, dtype=torch.bool, device=idx.device), 1)\n        for b in self.blocks:\n            x = b(x, mask)\n        return self.head(self.ln(x))\n\n\ndef train(data, vocab_size, budget_s, seed, device):\n    t0 = time.time()\n    torch.manual_seed(seed)\n    model = GPT(vocab_size).to(device)\n    opt = torch.optim.AdamW(model.parameters(), lr=LR)\n    data = data.to(device)\n    while time.time() - t0 < budget_s - 1.0:\n        ix = torch.randint(len(data) - BLOCK - 1, (BATCH,), device=device)\n        x = torch.stack([data[i : i + BLOCK] for i in ix])\n        y = torch.stack([data[i + 1 : i + BLOCK + 1] for i in ix])\n        loss = F.cross_entropy(model(x).flatten(0, 1), y.flatten())\n        opt.zero_grad(set_to_none=True)\n        loss.backward()\n        opt.step()\n    return model\n",
+   "snapshot": "im-01M946KSN2JZHZADQA77K5QW2V",
+   "runs": [
+    {
+     "seed": 0,
+     "ok": true,
+     "train_s": 29.02,
+     "val": 2.0987431704998016,
+     "test": 2.112314850091934,
+     "params": 826433,
+     "device": "cuda"
+    },
+    {
+     "seed": 1,
+     "ok": true,
+     "train_s": 29.03,
+     "val": 2.101458728313446,
+     "test": 2.1118747651576997,
+     "params": 826433,
+     "device": "cuda"
+    },
+    {
+     "seed": 2,
+     "ok": true,
+     "train_s": 29.01,
+     "val": 2.099142336845398,
+     "test": 2.105000948905945,
+     "params": 826433,
+     "device": "cuda"
+    },
+    {
+     "seed": 3,
+     "ok": true,
+     "train_s": 29.02,
+     "val": 2.130323827266693,
+     "test": 2.134164994955063,
+     "params": 826433,
+     "device": "cuda"
+    }
+   ],
+   "status": "promoted",
+   "fails": 0,
+   "depth": 0,
+   "gate": null,
+   "val_mean": 2.1074170157313348,
+   "val_sd": 0.015318062382217902
+  },
+  "n1": {
+   "id": "n1",
+   "name": "Biscuit",
+   "parent": "n0",
+   "title": "Tie embedding and head",
+   "hypothesis": "Weight-tie the output projection to the token embedding (head.weight = tok.weight), which removes vocab_size x n_embd parameters and regularizes the logits, a change known to slightly improve loss for small-vocab character models.",
+   "code": "\"\"\"Editable research surface. The agent may rewrite anything in this file.\n\nContract: train(data, vocab_size, budget_s, seed, device) -> nn.Module\n  - data: 1-D LongTensor of training tokens (char ids)\n  - the returned model maps idx (B, T) -> logits (B, T, vocab_size)\n  - the model must expose an int attribute `block_size` (max context length)\n  - training must finish within budget_s seconds of wall clock\n\"\"\"\nimport math\nimport time\n\nimport torch\nimport torch.nn as nn\nimport torch.nn.functional as F\n\nN_LAYER, N_HEAD, N_EMBD, BLOCK, BATCH, LR = 4, 4, 128, 128, 64, 3e-4\n\n\nclass Block(nn.Module):\n    def __init__(self):\n        super().__init__()\n        self.ln1 = nn.LayerNorm(N_EMBD)\n        self.attn = nn.MultiheadAttention(N_EMBD, N_HEAD, batch_first=True)\n        self.ln2 = nn.LayerNorm(N_EMBD)\n        self.mlp = nn.Sequential(nn.Linear(N_EMBD, 4 * N_EMBD), nn.GELU(), nn.Linear(4 * N_EMBD, N_EMBD))\n\n    def forward(self, x, mask):\n        h = self.ln1(x)\n        x = x + self.attn(h, h, h, attn_mask=mask, need_weights=False)[0]\n        return x + self.mlp(self.ln2(x))\n\n\nclass GPT(nn.Module):\n    def __init__(self, vocab_size):\n        super().__init__()\n        self.block_size = BLOCK\n        self.tok = nn.Embedding(vocab_size, N_EMBD)\n        self.pos = nn.Embedding(BLOCK, N_EMBD)\n        self.blocks = nn.ModuleList([Block() for _ in range(N_LAYER)])\n        self.ln = nn.LayerNorm(N_EMBD)\n        self.head = nn.Linear(N_EMBD, vocab_size)\n        self.head.weight = self.tok.weight\n\n    def forward(self, idx):\n        T = idx.shape[1]\n        x = self.tok(idx) + self.pos(torch.arange(T, device=idx.device))\n        mask = torch.triu(torch.ones(T, T, dtype=torch.bool, device=idx.device), 1)\n        for b in self.blocks:\n            x = b(x, mask)\n        return self.head(self.ln(x))\n\n\ndef train(data, vocab_size, budget_s, seed, device):\n    t0 = time.time()\n    torch.manual_seed(seed)\n    model = GPT(vocab_size).to(device)\n    opt = torch.optim.AdamW(model.parameters(), lr=LR)\n    data = data.to(device)\n    while time.time() - t0 < budget_s - 1.0:\n        ix = torch.randint(len(data) - BLOCK - 1, (BATCH,), device=device)\n        x = torch.stack([data[i : i + BLOCK] for i in ix])\n        y = torch.stack([data[i + 1 : i + BLOCK + 1] for i in ix])\n        loss = F.cross_entropy(model(x).flatten(0, 1), y.flatten())\n        opt.zero_grad(set_to_none=True)\n        loss.backward()\n        opt.step()\n    return model\n",
+   "snapshot": "im-01M946NDNET67D8QBQRZD03RH1",
+   "runs": [
+    {
+     "seed": 0,
+     "ok": true,
+     "train_s": 29.02,
+     "val": 2.5970822870731354,
+     "test": 2.5812235891819,
+     "params": 818113,
+     "device": "cuda"
+    }
+   ],
+   "status": "screened_out",
+   "fails": 0,
+   "depth": 1,
+   "gate": null,
+   "val_mean": 2.5970822870731354,
+   "val_sd": null
+  },
+  "n2": {
+   "id": "n2",
+   "name": "Yuzu",
+   "parent": "n0",
+   "title": "Vectorized batch gathering",
+   "hypothesis": "Replace the per-sample Python slicing/stacking with a single gather (x = data[ix[:, None] + arange(T)], y shifted by +1) to cut CPU and kernel-launch overhead, so more gradient steps fit in the same wall-clock budget.",
+   "code": "\"\"\"Editable research surface. The agent may rewrite anything in this file.\n\nContract: train(data, vocab_size, budget_s, seed, device) -> nn.Module\n  - data: 1-D LongTensor of training tokens (char ids)\n  - the returned model maps idx (B, T) -> logits (B, T, vocab_size)\n  - the model must expose an int attribute `block_size` (max context length)\n  - training must finish within budget_s seconds of wall clock\n\"\"\"\nimport math\nimport time\n\nimport torch\nimport torch.nn as nn\nimport torch.nn.functional as F\n\nN_LAYER, N_HEAD, N_EMBD, BLOCK, BATCH, LR = 4, 4, 128, 128, 64, 3e-4\n\n\nclass Block(nn.Module):\n    def __init__(self):\n        super().__init__()\n        self.ln1 = nn.LayerNorm(N_EMBD)\n        self.attn = nn.MultiheadAttention(N_EMBD, N_HEAD, batch_first=True)\n        self.ln2 = nn.LayerNorm(N_EMBD)\n        self.mlp = nn.Sequential(nn.Linear(N_EMBD, 4 * N_EMBD), nn.GELU(), nn.Linear(4 * N_EMBD, N_EMBD))\n\n    def forward(self, x, mask):\n        h = self.ln1(x)\n        x = x + self.attn(h, h, h, attn_mask=mask, need_weights=False)[0]\n        return x + self.mlp(self.ln2(x))\n\n\nclass GPT(nn.Module):\n    def __init__(self, vocab_size):\n        super().__init__()\n        self.block_size = BLOCK\n        self.tok = nn.Embedding(vocab_size, N_EMBD)\n        self.pos = nn.Embedding(BLOCK, N_EMBD)\n        self.blocks = nn.ModuleList([Block() for _ in range(N_LAYER)])\n        self.ln = nn.LayerNorm(N_EMBD)\n        self.head = nn.Linear(N_EMBD, vocab_size)\n\n    def forward(self, idx):\n        T = idx.shape[1]\n        x = self.tok(idx) + self.pos(torch.arange(T, device=idx.device))\n        mask = torch.triu(torch.ones(T, T, dtype=torch.bool, device=idx.device), 1)\n        for b in self.blocks:\n            x = b(x, mask)\n        return self.head(self.ln(x))\n\n\ndef train(data, vocab_size, budget_s, seed, device):\n    t0 = time.time()\n    torch.manual_seed(seed)\n    model = GPT(vocab_size).to(device)\n    opt = torch.optim.AdamW(model.parameters(), lr=LR)\n    data = data.to(device)\n    while time.time() - t0 < budget_s - 1.0:\n        ix = torch.randint(len(data) - BLOCK - 1, (BATCH,), device=device)\n        ar = torch.arange(BLOCK, device=device)\n        x = data[ix[:, None] + ar]\n        y = data[ix[:, None] + ar + 1]\n        loss = F.cross_entropy(model(x).flatten(0, 1), y.flatten())\n        opt.zero_grad(set_to_none=True)\n        loss.backward()\n        opt.step()\n    return model\n",
+   "snapshot": "im-01M946NE637FDPSF7YBT3QHVTA",
+   "runs": [
+    {
+     "seed": 0,
+     "ok": true,
+     "train_s": 29.03,
+     "val": 2.004696401953697,
+     "test": 2.030687245726585,
+     "params": 826433,
+     "device": "cuda"
+    },
+    {
+     "seed": 1,
+     "ok": true,
+     "train_s": 29.02,
+     "val": 2.023094666004181,
+     "test": 2.0507688015699386,
+     "params": 826433,
+     "device": "cuda"
+    },
+    {
+     "seed": 2,
+     "ok": true,
+     "train_s": 29.01,
+     "val": 2.0042495340108872,
+     "test": 2.0298870742321014,
+     "params": 826433,
+     "device": "cuda"
+    },
+    {
+     "seed": 3,
+     "ok": true,
+     "train_s": 29.02,
+     "val": 2.04964779317379,
+     "test": 2.0662433385848997,
+     "params": 826433,
+     "device": "cuda"
+    }
+   ],
+   "status": "promoted",
+   "fails": 0,
+   "depth": 1,
+   "gate": {
+    "p": 0.00042662671362698063,
+    "t": -6.617189918910889,
+    "delta": -0.08699491694569605,
+    "promote": true
+   },
+   "val_mean": 2.0204220987856387,
+   "val_sd": 0.021370799550250157
+  },
+  "n3": {
+   "id": "n3",
+   "name": "Pumpkin",
+   "parent": "n0",
+   "title": "Fused SDPA causal attention",
+   "hypothesis": "Replace nn.MultiheadAttention (plus per-forward mask construction) with a manual QKV projection and F.scaled_dot_product_attention(is_causal=True) to reduce per-step kernel overhead, buying more updates within the fixed budget.",
+   "code": "\"\"\"Editable research surface. The agent may rewrite anything in this file.\n\nContract: train(data, vocab_size, budget_s, seed, device) -> nn.Module\n  - data: 1-D LongTensor of training tokens (char ids)\n  - the returned model maps idx (B, T) -> logits (B, T, vocab_size)\n  - the model must expose an int attribute `block_size` (max context length)\n  - training must finish within budget_s seconds of wall clock\n\"\"\"\nimport math\nimport time\n\nimport torch\nimport torch.nn as nn\nimport torch.nn.functional as F\n\nN_LAYER, N_HEAD, N_EMBD, BLOCK, BATCH, LR = 4, 4, 128, 128, 64, 3e-4\n\n\nclass Block(nn.Module):\n    def __init__(self):\n        super().__init__()\n        self.ln1 = nn.LayerNorm(N_EMBD)\n        self.qkv = nn.Linear(N_EMBD, 3 * N_EMBD)\n        self.proj = nn.Linear(N_EMBD, N_EMBD)\n        self.ln2 = nn.LayerNorm(N_EMBD)\n        self.mlp = nn.Sequential(nn.Linear(N_EMBD, 4 * N_EMBD), nn.GELU(), nn.Linear(4 * N_EMBD, N_EMBD))\n\n    def forward(self, x):\n        B, T, C = x.shape\n        q, k, v = self.qkv(self.ln1(x)).split(N_EMBD, dim=2)\n        q = q.view(B, T, N_HEAD, C // N_HEAD).transpose(1, 2)\n        k = k.view(B, T, N_HEAD, C // N_HEAD).transpose(1, 2)\n        v = v.view(B, T, N_HEAD, C // N_HEAD).transpose(1, 2)\n        y = F.scaled_dot_product_attention(q, k, v, is_causal=True)\n        y = y.transpose(1, 2).contiguous().view(B, T, C)\n        x = x + self.proj(y)\n        return x + self.mlp(self.ln2(x))\n\n\nclass GPT(nn.Module):\n    def __init__(self, vocab_size):\n        super().__init__()\n        self.block_size = BLOCK\n        self.tok = nn.Embedding(vocab_size, N_EMBD)\n        self.pos = nn.Embedding(BLOCK, N_EMBD)\n        self.blocks = nn.ModuleList([Block() for _ in range(N_LAYER)])\n        self.ln = nn.LayerNorm(N_EMBD)\n        self.head = nn.Linear(N_EMBD, vocab_size)\n\n    def forward(self, idx):\n        T = idx.shape[1]\n        x = self.tok(idx) + self.pos(torch.arange(T, device=idx.device))\n        for b in self.blocks:\n            x = b(x)\n        return self.head(self.ln(x))\n\n\ndef train(data, vocab_size, budget_s, seed, device):\n    t0 = time.time()\n    torch.manual_seed(seed)\n    model = GPT(vocab_size).to(device)\n    opt = torch.optim.AdamW(model.parameters(), lr=LR)\n    data = data.to(device)\n    while time.time() - t0 < budget_s - 1.0:\n        ix = torch.randint(len(data) - BLOCK - 1, (BATCH,), device=device)\n        x = torch.stack([data[i : i + BLOCK] for i in ix])\n        y = torch.stack([data[i + 1 : i + BLOCK + 1] for i in ix])\n        loss = F.cross_entropy(model(x).flatten(0, 1), y.flatten())\n        opt.zero_grad(set_to_none=True)\n        loss.backward()\n        opt.step()\n    return model\n",
+   "snapshot": "im-01M946NEHB9332KH342GEYMPK1",
+   "runs": [
+    {
+     "seed": 0,
+     "ok": true,
+     "train_s": 29.03,
+     "val": 2.0326224654912948,
+     "test": 2.0523596167564393,
+     "params": 826433,
+     "device": "cuda"
+    },
+    {
+     "seed": 1,
+     "ok": true,
+     "train_s": 29.02,
+     "val": 2.023841440677643,
+     "test": 2.0549831956624987,
+     "params": 826433,
+     "device": "cuda"
+    },
+    {
+     "seed": 2,
+     "ok": true,
+     "train_s": 29.02,
+     "val": 2.0123265087604523,
+     "test": 2.039469528198242,
+     "params": 826433,
+     "device": "cuda"
+    },
+    {
+     "seed": 3,
+     "ok": true,
+     "train_s": 29.0,
+     "val": 2.0424426287412643,
+     "test": 2.0588054180145265,
+     "params": 826433,
+     "device": "cuda"
+    }
+   ],
+   "status": "promoted",
+   "fails": 0,
+   "depth": 1,
+   "gate": {
+    "p": 0.00012091318630646365,
+    "t": -7.97187527189139,
+    "delta": -0.07960875481367102,
+    "promote": true
+   },
+   "val_mean": 2.0278082609176638,
+   "val_sd": 0.012816156469435569
+  },
+  "n4": {
+   "id": "n4",
+   "name": "Tofu",
+   "parent": "n0",
+   "title": "Time-based cosine LR decay",
+   "hypothesis": "Anneal the learning rate from 3e-4 to ~0 with a cosine schedule computed from elapsed wall-clock time, because shrinking step sizes late in training reduces gradient noise and lets the weights settle into a lower-loss region before the budget expires.",
+   "code": "\"\"\"Editable research surface. The agent may rewrite anything in this file.\n\nContract: train(data, vocab_size, budget_s, seed, device) -> nn.Module\n  - data: 1-D LongTensor of training tokens (char ids)\n  - the returned model maps idx (B, T) -> logits (B, T, vocab_size)\n  - the model must expose an int attribute `block_size` (max context length)\n  - training must finish within budget_s seconds of wall clock\n\"\"\"\nimport math\nimport time\n\nimport torch\nimport torch.nn as nn\nimport torch.nn.functional as F\n\nN_LAYER, N_HEAD, N_EMBD, BLOCK, BATCH, LR = 4, 4, 128, 128, 64, 3e-4\n\n\nclass Block(nn.Module):\n    def __init__(self):\n        super().__init__()\n        self.ln1 = nn.LayerNorm(N_EMBD)\n        self.attn = nn.MultiheadAttention(N_EMBD, N_HEAD, batch_first=True)\n        self.ln2 = nn.LayerNorm(N_EMBD)\n        self.mlp = nn.Sequential(nn.Linear(N_EMBD, 4 * N_EMBD), nn.GELU(), nn.Linear(4 * N_EMBD, N_EMBD))\n\n    def forward(self, x, mask):\n        h = self.ln1(x)\n        x = x + self.attn(h, h, h, attn_mask=mask, need_weights=False)[0]\n        return x + self.mlp(self.ln2(x))\n\n\nclass GPT(nn.Module):\n    def __init__(self, vocab_size):\n        super().__init__()\n        self.block_size = BLOCK\n        self.tok = nn.Embedding(vocab_size, N_EMBD)\n        self.pos = nn.Embedding(BLOCK, N_EMBD)\n        self.blocks = nn.ModuleList([Block() for _ in range(N_LAYER)])\n        self.ln = nn.LayerNorm(N_EMBD)\n        self.head = nn.Linear(N_EMBD, vocab_size)\n\n    def forward(self, idx):\n        T = idx.shape[1]\n        x = self.tok(idx) + self.pos(torch.arange(T, device=idx.device))\n        mask = torch.triu(torch.ones(T, T, dtype=torch.bool, device=idx.device), 1)\n        for b in self.blocks:\n            x = b(x, mask)\n        return self.head(self.ln(x))\n\n\ndef train(data, vocab_size, budget_s, seed, device):\n    t0 = time.time()\n    torch.manual_seed(seed)\n    model = GPT(vocab_size).to(device)\n    opt = torch.optim.AdamW(model.parameters(), lr=LR)\n    data = data.to(device)\n    train_time = budget_s - 1.0\n    while time.time() - t0 < train_time:\n        # Time-based cosine LR decay: anneal LR from 3e-4 to ~0 over the training window\n        frac = min(1.0, (time.time() - t0) / train_time)\n        lr = LR * 0.5 * (1.0 + math.cos(math.pi * frac))\n        for g in opt.param_groups:\n            g[\"lr\"] = lr\n        ix = torch.randint(len(data) - BLOCK - 1, (BATCH,), device=device)\n        x = torch.stack([data[i : i + BLOCK] for i in ix])\n        y = torch.stack([data[i + 1 : i + BLOCK + 1] for i in ix])\n        loss = F.cross_entropy(model(x).flatten(0, 1), y.flatten())\n        opt.zero_grad(set_to_none=True)\n        loss.backward()\n        opt.step()\n    return model\n",
+   "snapshot": "im-01M946NEGHPENE45SG5NDSNGVV",
+   "runs": [
+    {
+     "seed": 0,
+     "ok": true,
+     "train_s": 29.03,
+     "val": 2.4408372581005096,
+     "test": 2.4217072784900666,
+     "params": 826433,
+     "device": "cuda"
+    }
+   ],
+   "status": "screened_out",
+   "fails": 0,
+   "depth": 1,
+   "gate": null,
+   "val_mean": 2.4408372581005096,
+   "val_sd": null
+  },
+  "n5": {
+   "id": "n5",
+   "name": "Peanut",
+   "parent": "n2",
+   "title": "Raise learning rate to 1e-3",
+   "hypothesis": "Increase the constant AdamW learning rate from 3e-4 to roughly 1e-3, since a short-budget run is step-starved and sits in the early undertrained regime where larger steps lower loss faster (an upward change, unlike the rejected decay-to-zero schedule).",
+   "code": "\"\"\"Editable research surface. The agent may rewrite anything in this file.\n\nContract: train(data, vocab_size, budget_s, seed, device) -> nn.Module\n  - data: 1-D LongTensor of training tokens (char ids)\n  - the returned model maps idx (B, T) -> logits (B, T, vocab_size)\n  - the model must expose an int attribute `block_size` (max context length)\n  - training must finish within budget_s seconds of wall clock\n\"\"\"\nimport math\nimport time\n\nimport torch\nimport torch.nn as nn\nimport torch.nn.functional as F\n\nN_LAYER, N_HEAD, N_EMBD, BLOCK, BATCH, LR = 4, 4, 128, 128, 64, 1e-3\n\n\nclass Block(nn.Module):\n    def __init__(self):\n        super().__init__()\n        self.ln1 = nn.LayerNorm(N_EMBD)\n        self.attn = nn.MultiheadAttention(N_EMBD, N_HEAD, batch_first=True)\n        self.ln2 = nn.LayerNorm(N_EMBD)\n        self.mlp = nn.Sequential(nn.Linear(N_EMBD, 4 * N_EMBD), nn.GELU(), nn.Linear(4 * N_EMBD, N_EMBD))\n\n    def forward(self, x, mask):\n        h = self.ln1(x)\n        x = x + self.attn(h, h, h, attn_mask=mask, need_weights=False)[0]\n        return x + self.mlp(self.ln2(x))\n\n\nclass GPT(nn.Module):\n    def __init__(self, vocab_size):\n        super().__init__()\n        self.block_size = BLOCK\n        self.tok = nn.Embedding(vocab_size, N_EMBD)\n        self.pos = nn.Embedding(BLOCK, N_EMBD)\n        self.blocks = nn.ModuleList([Block() for _ in range(N_LAYER)])\n        self.ln = nn.LayerNorm(N_EMBD)\n        self.head = nn.Linear(N_EMBD, vocab_size)\n\n    def forward(self, idx):\n        T = idx.shape[1]\n        x = self.tok(idx) + self.pos(torch.arange(T, device=idx.device))\n        mask = torch.triu(torch.ones(T, T, dtype=torch.bool, device=idx.device), 1)\n        for b in self.blocks:\n            x = b(x, mask)\n        return self.head(self.ln(x))\n\n\ndef train(data, vocab_size, budget_s, seed, device):\n    t0 = time.time()\n    torch.manual_seed(seed)\n    model = GPT(vocab_size).to(device)\n    opt = torch.optim.AdamW(model.parameters(), lr=LR)\n    data = data.to(device)\n    while time.time() - t0 < budget_s - 1.0:\n        ix = torch.randint(len(data) - BLOCK - 1, (BATCH,), device=device)\n        ar = torch.arange(BLOCK, device=device)\n        x = data[ix[:, None] + ar]\n        y = data[ix[:, None] + ar + 1]\n        loss = F.cross_entropy(model(x).flatten(0, 1), y.flatten())\n        opt.zero_grad(set_to_none=True)\n        loss.backward()\n        opt.step()\n    return model\n",
+   "snapshot": "im-01M946QYRPK2Q3691C3XQ6X2FY",
+   "runs": [
+    {
+     "seed": 0,
+     "ok": true,
+     "train_s": 29.02,
+     "val": 1.629915076494217,
+     "test": 1.8048176169395447,
+     "params": 826433,
+     "device": "cuda"
+    },
+    {
+     "seed": 1,
+     "ok": true,
+     "train_s": 29.0,
+     "val": 1.635967406630516,
+     "test": 1.8167900055646897,
+     "params": 826433,
+     "device": "cuda"
+    },
+    {
+     "seed": 2,
+     "ok": true,
+     "train_s": 29.02,
+     "val": 1.671893474459648,
+     "test": 1.865862163901329,
+     "params": 826433,
+     "device": "cuda"
+    },
+    {
+     "seed": 3,
+     "ok": true,
+     "train_s": 29.02,
+     "val": 1.6577041387557983,
+     "test": 1.8421168565750121,
+     "params": 826433,
+     "device": "cuda"
+    }
+   ],
+   "status": "promoted",
+   "fails": 0,
+   "depth": 2,
+   "gate": {
+    "p": 1.2612550785676277e-07,
+    "t": -25.72120284680993,
+    "delta": -0.3715520747005938,
+    "promote": true
+   },
+   "val_mean": 1.648870024085045,
+   "val_sd": 0.019441265601093466
+  },
+  "n6": {
+   "id": "n6",
+   "name": "Miso",
+   "parent": "n2",
+   "title": "Double embedding width to 256",
+   "hypothesis": "Increase N_EMBD from 128 to 256 while keeping depth and heads fixed, because at this tiny scale step time is dominated by kernel-launch overhead so the extra width costs almost no wall-clock steps but adds capacity to fit character-level statistics.",
+   "code": "\"\"\"Editable research surface. The agent may rewrite anything in this file.\n\nContract: train(data, vocab_size, budget_s, seed, device) -> nn.Module\n  - data: 1-D LongTensor of training tokens (char ids)\n  - the returned model maps idx (B, T) -> logits (B, T, vocab_size)\n  - the model must expose an int attribute `block_size` (max context length)\n  - training must finish within budget_s seconds of wall clock\n\"\"\"\nimport math\nimport time\n\nimport torch\nimport torch.nn as nn\nimport torch.nn.functional as F\n\nN_LAYER, N_HEAD, N_EMBD, BLOCK, BATCH, LR = 4, 4, 256, 128, 64, 3e-4\n\n\nclass Block(nn.Module):\n    def __init__(self):\n        super().__init__()\n        self.ln1 = nn.LayerNorm(N_EMBD)\n        self.attn = nn.MultiheadAttention(N_EMBD, N_HEAD, batch_first=True)\n        self.ln2 = nn.LayerNorm(N_EMBD)\n        self.mlp = nn.Sequential(nn.Linear(N_EMBD, 4 * N_EMBD), nn.GELU(), nn.Linear(4 * N_EMBD, N_EMBD))\n\n    def forward(self, x, mask):\n        h = self.ln1(x)\n        x = x + self.attn(h, h, h, attn_mask=mask, need_weights=False)[0]\n        return x + self.mlp(self.ln2(x))\n\n\nclass GPT(nn.Module):\n    def __init__(self, vocab_size):\n        super().__init__()\n        self.block_size = BLOCK\n        self.tok = nn.Embedding(vocab_size, N_EMBD)\n        self.pos = nn.Embedding(BLOCK, N_EMBD)\n        self.blocks = nn.ModuleList([Block() for _ in range(N_LAYER)])\n        self.ln = nn.LayerNorm(N_EMBD)\n        self.head = nn.Linear(N_EMBD, vocab_size)\n\n    def forward(self, idx):\n        T = idx.shape[1]\n        x = self.tok(idx) + self.pos(torch.arange(T, device=idx.device))\n        mask = torch.triu(torch.ones(T, T, dtype=torch.bool, device=idx.device), 1)\n        for b in self.blocks:\n            x = b(x, mask)\n        return self.head(self.ln(x))\n\n\ndef train(data, vocab_size, budget_s, seed, device):\n    t0 = time.time()\n    torch.manual_seed(seed)\n    model = GPT(vocab_size).to(device)\n    opt = torch.optim.AdamW(model.parameters(), lr=LR)\n    data = data.to(device)\n    while time.time() - t0 < budget_s - 1.0:\n        ix = torch.randint(len(data) - BLOCK - 1, (BATCH,), device=device)\n        ar = torch.arange(BLOCK, device=device)\n        x = data[ix[:, None] + ar]\n        y = data[ix[:, None] + ar + 1]\n        loss = F.cross_entropy(model(x).flatten(0, 1), y.flatten())\n        opt.zero_grad(set_to_none=True)\n        loss.backward()\n        opt.step()\n    return model\n",
+   "snapshot": "im-01M946QYZXC7MBZFW8772BVK1F",
+   "runs": [
+    {
+     "seed": 0,
+     "ok": true,
+     "train_s": 29.02,
+     "val": 2.070048153400421,
+     "test": 2.0806856751441956,
+     "params": 3225665,
+     "device": "cuda"
+    }
+   ],
+   "status": "screened_out",
+   "fails": 0,
+   "depth": 2,
+   "gate": null,
+   "val_mean": 2.070048153400421,
+   "val_sd": null
+  },
+  "n7": {
+   "id": "n7",
+   "name": "Clover",
+   "parent": "n2",
+   "title": "Fused causal attention via SDPA",
+   "hypothesis": "Replace nn.MultiheadAttention with a qkv projection plus F.scaled_dot_product_attention(is_causal=True), which dispatches to fused flash/memory-efficient kernels and removes the per-forward boolean mask, cutting step latency so more gradient updates fit in the fixed wall-clock budget.",
+   "code": "\"\"\"Editable research surface. The agent may rewrite anything in this file.\n\nContract: train(data, vocab_size, budget_s, seed, device) -> nn.Module\n  - data: 1-D LongTensor of training tokens (char ids)\n  - the returned model maps idx (B, T) -> logits (B, T, vocab_size)\n  - the model must expose an int attribute `block_size` (max context length)\n  - training must finish within budget_s seconds of wall clock\n\"\"\"\nimport math\nimport time\n\nimport torch\nimport torch.nn as nn\nimport torch.nn.functional as F\n\nN_LAYER, N_HEAD, N_EMBD, BLOCK, BATCH, LR = 4, 4, 128, 128, 64, 3e-4\n\n\nclass Block(nn.Module):\n    def __init__(self):\n        super().__init__()\n        self.ln1 = nn.LayerNorm(N_EMBD)\n        self.qkv = nn.Linear(N_EMBD, 3 * N_EMBD)\n        self.proj = nn.Linear(N_EMBD, N_EMBD)\n        self.ln2 = nn.LayerNorm(N_EMBD)\n        self.mlp = nn.Sequential(nn.Linear(N_EMBD, 4 * N_EMBD), nn.GELU(), nn.Linear(4 * N_EMBD, N_EMBD))\n\n    def forward(self, x):\n        B, T, C = x.shape\n        h = self.ln1(x)\n        q, k, v = self.qkv(h).chunk(3, dim=-1)\n        q = q.view(B, T, N_HEAD, C // N_HEAD).transpose(1, 2)\n        k = k.view(B, T, N_HEAD, C // N_HEAD).transpose(1, 2)\n        v = v.view(B, T, N_HEAD, C // N_HEAD).transpose(1, 2)\n        y = F.scaled_dot_product_attention(q, k, v, is_causal=True)\n        y = y.transpose(1, 2).contiguous().view(B, T, C)\n        x = x + self.proj(y)\n        return x + self.mlp(self.ln2(x))\n\n\nclass GPT(nn.Module):\n    def __init__(self, vocab_size):\n        super().__init__()\n        self.block_size = BLOCK\n        self.tok = nn.Embedding(vocab_size, N_EMBD)\n        self.pos = nn.Embedding(BLOCK, N_EMBD)\n        self.blocks = nn.ModuleList([Block() for _ in range(N_LAYER)])\n        self.ln = nn.LayerNorm(N_EMBD)\n        self.head = nn.Linear(N_EMBD, vocab_size)\n\n    def forward(self, idx):\n        T = idx.shape[1]\n        x = self.tok(idx) + self.pos(torch.arange(T, device=idx.device))\n        for b in self.blocks:\n            x = b(x)\n        return self.head(self.ln(x))\n\n\ndef train(data, vocab_size, budget_s, seed, device):\n    t0 = time.time()\n    torch.manual_seed(seed)\n    model = GPT(vocab_size).to(device)\n    opt = torch.optim.AdamW(model.parameters(), lr=LR)\n    data = data.to(device)\n    while time.time() - t0 < budget_s - 1.0:\n        ix = torch.randint(len(data) - BLOCK - 1, (BATCH,), device=device)\n        ar = torch.arange(BLOCK, device=device)\n        x = data[ix[:, None] + ar]\n        y = data[ix[:, None] + ar + 1]\n        loss = F.cross_entropy(model(x).flatten(0, 1), y.flatten())\n        opt.zero_grad(set_to_none=True)\n        loss.backward()\n        opt.step()\n    return model\n",
+   "snapshot": "im-01M946R142NKRSHQM92S0WVCH8",
+   "runs": [
+    {
+     "seed": 0,
+     "ok": true,
+     "train_s": 29.02,
+     "val": 1.9361676305532456,
+     "test": 1.982760700583458,
+     "params": 826433,
+     "device": "cuda"
+    },
+    {
+     "seed": 1,
+     "ok": true,
+     "train_s": 29.0,
+     "val": 1.923012986779213,
+     "test": 1.9836570620536804,
+     "params": 826433,
+     "device": "cuda"
+    },
+    {
+     "seed": 2,
+     "ok": true,
+     "train_s": 29.02,
+     "val": 1.9292694181203842,
+     "test": 1.9794804960489274,
+     "params": 826433,
+     "device": "cuda"
+    },
+    {
+     "seed": 3,
+     "ok": true,
+     "train_s": 29.02,
+     "val": 1.9511345952749253,
+     "test": 1.9884986132383347,
+     "params": 826433,
+     "device": "cuda"
+    }
+   ],
+   "status": "promoted",
+   "fails": 0,
+   "depth": 2,
+   "gate": {
+    "p": 0.0005803846094442553,
+    "t": -6.967106398348357,
+    "delta": -0.08552594110369682,
+    "promote": true
+   },
+   "val_mean": 1.934896157681942,
+   "val_sd": 0.01208543817328302
+  },
+  "n8": {
+   "id": "n8",
+   "name": "Dango",
+   "parent": "n2",
+   "title": "Mixed-precision autocast training",
+   "hypothesis": "Wrap the training step in torch.autocast with bfloat16 (or fp16 plus a GradScaler on pre-Ampere GPUs), because reduced-precision matmuls run faster on the small GPU and buy more optimization steps for negligible precision loss.",
+   "code": "\"\"\"Editable research surface. The agent may rewrite anything in this file.\n\nContract: train(data, vocab_size, budget_s, seed, device) -> nn.Module\n  - data: 1-D LongTensor of training tokens (char ids)\n  - the returned model maps idx (B, T) -> logits (B, T, vocab_size)\n  - the model must expose an int attribute `block_size` (max context length)\n  - training must finish within budget_s seconds of wall clock\n\"\"\"\nimport math\nimport time\n\nimport torch\nimport torch.nn as nn\nimport torch.nn.functional as F\n\nN_LAYER, N_HEAD, N_EMBD, BLOCK, BATCH, LR = 4, 4, 128, 128, 64, 3e-4\n\n\nclass Block(nn.Module):\n    def __init__(self):\n        super().__init__()\n        self.ln1 = nn.LayerNorm(N_EMBD)\n        self.attn = nn.MultiheadAttention(N_EMBD, N_HEAD, batch_first=True)\n        self.ln2 = nn.LayerNorm(N_EMBD)\n        self.mlp = nn.Sequential(nn.Linear(N_EMBD, 4 * N_EMBD), nn.GELU(), nn.Linear(4 * N_EMBD, N_EMBD))\n\n    def forward(self, x, mask):\n        h = self.ln1(x)\n        x = x + self.attn(h, h, h, attn_mask=mask, need_weights=False)[0]\n        return x + self.mlp(self.ln2(x))\n\n\nclass GPT(nn.Module):\n    def __init__(self, vocab_size):\n        super().__init__()\n        self.block_size = BLOCK\n        self.tok = nn.Embedding(vocab_size, N_EMBD)\n        self.pos = nn.Embedding(BLOCK, N_EMBD)\n        self.blocks = nn.ModuleList([Block() for _ in range(N_LAYER)])\n        self.ln = nn.LayerNorm(N_EMBD)\n        self.head = nn.Linear(N_EMBD, vocab_size)\n\n    def forward(self, idx):\n        T = idx.shape[1]\n        x = self.tok(idx) + self.pos(torch.arange(T, device=idx.device))\n        mask = torch.triu(torch.ones(T, T, dtype=torch.bool, device=idx.device), 1)\n        for b in self.blocks:\n            x = b(x, mask)\n        return self.head(self.ln(x))\n\n\ndef train(data, vocab_size, budget_s, seed, device):\n    t0 = time.time()\n    torch.manual_seed(seed)\n    model = GPT(vocab_size).to(device)\n    opt = torch.optim.AdamW(model.parameters(), lr=LR)\n    data = data.to(device)\n    # Mixed-precision autocast: bfloat16 where supported (Ampere+), else fp16 + GradScaler.\n    use_bf16 = torch.cuda.is_available() and torch.cuda.is_bf16_supported()\n    amp_dtype = torch.bfloat16 if use_bf16 else torch.float16\n    scaler = None if use_bf16 else torch.cuda.amp.GradScaler()\n    while time.time() - t0 < budget_s - 1.0:\n        ix = torch.randint(len(data) - BLOCK - 1, (BATCH,), device=device)\n        ar = torch.arange(BLOCK, device=device)\n        x = data[ix[:, None] + ar]\n        y = data[ix[:, None] + ar + 1]\n        with torch.autocast(device_type=\"cuda\", dtype=amp_dtype):\n            loss = F.cross_entropy(model(x).flatten(0, 1), y.flatten())\n        opt.zero_grad(set_to_none=True)\n        if scaler is not None:\n            scaler.scale(loss).backward()\n            scaler.step(opt)\n            scaler.update()\n        else:\n            loss.backward()\n            opt.step()\n    return model\n",
+   "snapshot": "im-01M946R31RM5P6QA6QPRCHK8KW",
+   "runs": [
+    {
+     "seed": 0,
+     "ok": true,
+     "train_s": 29.02,
+     "val": 2.2025583684444427,
+     "test": 2.1964199125766752,
+     "params": 826433,
+     "device": "cuda"
+    }
+   ],
+   "status": "screened_out",
+   "fails": 0,
+   "depth": 2,
+   "gate": null,
+   "val_mean": 2.2025583684444427,
+   "val_sd": null
+  },
+  "n9": {
+   "id": "n9",
+   "name": "Waffle",
+   "parent": "n5",
+   "title": "Lower AdamW beta2 to 0.95",
+   "hypothesis": "Set AdamW betas=(0.9, 0.95) so the second-moment estimate adapts within ~20 steps instead of ~1000, avoiding stale gradient scaling early in a short run and thereby speeding per-step loss descent.",
+   "code": "\"\"\"Editable research surface. The agent may rewrite anything in this file.\n\nContract: train(data, vocab_size, budget_s, seed, device) -> nn.Module\n  - data: 1-D LongTensor of training tokens (char ids)\n  - the returned model maps idx (B, T) -> logits (B, T, vocab_size)\n  - the model must expose an int attribute `block_size` (max context length)\n  - training must finish within budget_s seconds of wall clock\n\"\"\"\nimport math\nimport time\n\nimport torch\nimport torch.nn as nn\nimport torch.nn.functional as F\n\nN_LAYER, N_HEAD, N_EMBD, BLOCK, BATCH, LR = 4, 4, 128, 128, 64, 1e-3\n\n\nclass Block(nn.Module):\n    def __init__(self):\n        super().__init__()\n        self.ln1 = nn.LayerNorm(N_EMBD)\n        self.attn = nn.MultiheadAttention(N_EMBD, N_HEAD, batch_first=True)\n        self.ln2 = nn.LayerNorm(N_EMBD)\n        self.mlp = nn.Sequential(nn.Linear(N_EMBD, 4 * N_EMBD), nn.GELU(), nn.Linear(4 * N_EMBD, N_EMBD))\n\n    def forward(self, x, mask):\n        h = self.ln1(x)\n        x = x + self.attn(h, h, h, attn_mask=mask, need_weights=False)[0]\n        return x + self.mlp(self.ln2(x))\n\n\nclass GPT(nn.Module):\n    def __init__(self, vocab_size):\n        super().__init__()\n        self.block_size = BLOCK\n        self.tok = nn.Embedding(vocab_size, N_EMBD)\n        self.pos = nn.Embedding(BLOCK, N_EMBD)\n        self.blocks = nn.ModuleList([Block() for _ in range(N_LAYER)])\n        self.ln = nn.LayerNorm(N_EMBD)\n        self.head = nn.Linear(N_EMBD, vocab_size)\n\n    def forward(self, idx):\n        T = idx.shape[1]\n        x = self.tok(idx) + self.pos(torch.arange(T, device=idx.device))\n        mask = torch.triu(torch.ones(T, T, dtype=torch.bool, device=idx.device), 1)\n        for b in self.blocks:\n            x = b(x, mask)\n        return self.head(self.ln(x))\n\n\ndef train(data, vocab_size, budget_s, seed, device):\n    t0 = time.time()\n    torch.manual_seed(seed)\n    model = GPT(vocab_size).to(device)\n    opt = torch.optim.AdamW(model.parameters(), lr=LR, betas=(0.9, 0.95))\n    data = data.to(device)\n    while time.time() - t0 < budget_s - 1.0:\n        ix = torch.randint(len(data) - BLOCK - 1, (BATCH,), device=device)\n        ar = torch.arange(BLOCK, device=device)\n        x = data[ix[:, None] + ar]\n        y = data[ix[:, None] + ar + 1]\n        loss = F.cross_entropy(model(x).flatten(0, 1), y.flatten())\n        opt.zero_grad(set_to_none=True)\n        loss.backward()\n        opt.step()\n    return model\n",
+   "snapshot": "im-01M946V2VDGXZFBQN09GERMX7T",
+   "runs": [
+    {
+     "seed": 0,
+     "ok": true,
+     "train_s": 29.01,
+     "val": 1.7029490768909454,
+     "test": 1.881540021300316,
+     "params": 826433,
+     "device": "cuda"
+    }
+   ],
+   "status": "screened_out",
+   "fails": 0,
+   "depth": 3,
+   "gate": null,
+   "val_mean": 1.7029490768909454,
+   "val_sd": null
+  },
+  "n10": {
+   "id": "n10",
+   "name": "Pebble",
+   "parent": "n5",
+   "title": "Raise learning rate to 3e-3",
+   "hypothesis": "Increase the constant learning rate from 1e-3 to 3e-3, since the run is still step-starved (the 3e-4 to 1e-3 jump gave the largest gain so far) and the pre-norm architecture should tolerate larger steps, reaching lower loss before the budget expires.",
+   "code": "\"\"\"Editable research surface. The agent may rewrite anything in this file.\n\nContract: train(data, vocab_size, budget_s, seed, device) -> nn.Module\n  - data: 1-D LongTensor of training tokens (char ids)\n  - the returned model maps idx (B, T) -> logits (B, T, vocab_size)\n  - the model must expose an int attribute `block_size` (max context length)\n  - training must finish within budget_s seconds of wall clock\n\"\"\"\nimport math\nimport time\n\nimport torch\nimport torch.nn as nn\nimport torch.nn.functional as F\n\nN_LAYER, N_HEAD, N_EMBD, BLOCK, BATCH, LR = 4, 4, 128, 128, 64, 3e-3\n\n\nclass Block(nn.Module):\n    def __init__(self):\n        super().__init__()\n        self.ln1 = nn.LayerNorm(N_EMBD)\n        self.attn = nn.MultiheadAttention(N_EMBD, N_HEAD, batch_first=True)\n        self.ln2 = nn.LayerNorm(N_EMBD)\n        self.mlp = nn.Sequential(nn.Linear(N_EMBD, 4 * N_EMBD), nn.GELU(), nn.Linear(4 * N_EMBD, N_EMBD))\n\n    def forward(self, x, mask):\n        h = self.ln1(x)\n        x = x + self.attn(h, h, h, attn_mask=mask, need_weights=False)[0]\n        return x + self.mlp(self.ln2(x))\n\n\nclass GPT(nn.Module):\n    def __init__(self, vocab_size):\n        super().__init__()\n        self.block_size = BLOCK\n        self.tok = nn.Embedding(vocab_size, N_EMBD)\n        self.pos = nn.Embedding(BLOCK, N_EMBD)\n        self.blocks = nn.ModuleList([Block() for _ in range(N_LAYER)])\n        self.ln = nn.LayerNorm(N_EMBD)\n        self.head = nn.Linear(N_EMBD, vocab_size)\n\n    def forward(self, idx):\n        T = idx.shape[1]\n        x = self.tok(idx) + self.pos(torch.arange(T, device=idx.device))\n        mask = torch.triu(torch.ones(T, T, dtype=torch.bool, device=idx.device), 1)\n        for b in self.blocks:\n            x = b(x, mask)\n        return self.head(self.ln(x))\n\n\ndef train(data, vocab_size, budget_s, seed, device):\n    t0 = time.time()\n    torch.manual_seed(seed)\n    model = GPT(vocab_size).to(device)\n    opt = torch.optim.AdamW(model.parameters(), lr=LR)\n    data = data.to(device)\n    while time.time() - t0 < budget_s - 1.0:\n        ix = torch.randint(len(data) - BLOCK - 1, (BATCH,), device=device)\n        ar = torch.arange(BLOCK, device=device)\n        x = data[ix[:, None] + ar]\n        y = data[ix[:, None] + ar + 1]\n        loss = F.cross_entropy(model(x).flatten(0, 1), y.flatten())\n        opt.zero_grad(set_to_none=True)\n        loss.backward()\n        opt.step()\n    return model\n",
+   "snapshot": "im-01M946V2FDC8ZA4SCQDC7MCTD5",
+   "runs": [
+    {
+     "seed": 0,
+     "ok": true,
+     "train_s": 29.01,
+     "val": 1.5331260204315185,
+     "test": 1.757773369550705,
+     "params": 826433,
+     "device": "cuda"
+    },
+    {
+     "seed": 1,
+     "ok": true,
+     "train_s": 29.01,
+     "val": 1.5226176887750626,
+     "test": 1.7665975958108902,
+     "params": 826433,
+     "device": "cuda"
+    },
+    {
+     "seed": 2,
+     "ok": true,
+     "train_s": 29.02,
+     "val": 1.5436203449964523,
+     "test": 1.7826121389865874,
+     "params": 826433,
+     "device": "cuda"
+    },
+    {
+     "seed": 3,
+     "ok": true,
+     "train_s": 29.01,
+     "val": 1.531204989552498,
+     "test": 1.760447832942009,
+     "params": 826433,
+     "device": "cuda"
+    }
+   ],
+   "status": "promoted",
+   "fails": 0,
+   "depth": 3,
+   "gate": {
+    "p": 0.00016582536468966042,
+    "t": -10.9289592207172,
+    "delta": -0.11622776314616212,
+    "promote": true
+   },
+   "val_mean": 1.5326422609388828,
+   "val_sd": 0.008627671546204009
+  },
+  "n11": {
+   "id": "n11",
+   "name": "Kiwi",
+   "parent": "n5",
+   "title": "Double batch size to 128",
+   "hypothesis": "Increase BATCH from 64 to 128, because at only 8k tokens per step the GPU is underutilized so step time grows sublinearly, buying more tokens processed per second and lower gradient noise at nearly the same number of updates.",
+   "code": "\"\"\"Editable research surface. The agent may rewrite anything in this file.\n\nContract: train(data, vocab_size, budget_s, seed, device) -> nn.Module\n  - data: 1-D LongTensor of training tokens (char ids)\n  - the returned model maps idx (B, T) -> logits (B, T, vocab_size)\n  - the model must expose an int attribute `block_size` (max context length)\n  - training must finish within budget_s seconds of wall clock\n\"\"\"\nimport math\nimport time\n\nimport torch\nimport torch.nn as nn\nimport torch.nn.functional as F\n\nN_LAYER, N_HEAD, N_EMBD, BLOCK, BATCH, LR = 4, 4, 128, 128, 128, 1e-3\n\n\nclass Block(nn.Module):\n    def __init__(self):\n        super().__init__()\n        self.ln1 = nn.LayerNorm(N_EMBD)\n        self.attn = nn.MultiheadAttention(N_EMBD, N_HEAD, batch_first=True)\n        self.ln2 = nn.LayerNorm(N_EMBD)\n        self.mlp = nn.Sequential(nn.Linear(N_EMBD, 4 * N_EMBD), nn.GELU(), nn.Linear(4 * N_EMBD, N_EMBD))\n\n    def forward(self, x, mask):\n        h = self.ln1(x)\n        x = x + self.attn(h, h, h, attn_mask=mask, need_weights=False)[0]\n        return x + self.mlp(self.ln2(x))\n\n\nclass GPT(nn.Module):\n    def __init__(self, vocab_size):\n        super().__init__()\n        self.block_size = BLOCK\n        self.tok = nn.Embedding(vocab_size, N_EMBD)\n        self.pos = nn.Embedding(BLOCK, N_EMBD)\n        self.blocks = nn.ModuleList([Block() for _ in range(N_LAYER)])\n        self.ln = nn.LayerNorm(N_EMBD)\n        self.head = nn.Linear(N_EMBD, vocab_size)\n\n    def forward(self, idx):\n        T = idx.shape[1]\n        x = self.tok(idx) + self.pos(torch.arange(T, device=idx.device))\n        mask = torch.triu(torch.ones(T, T, dtype=torch.bool, device=idx.device), 1)\n        for b in self.blocks:\n            x = b(x, mask)\n        return self.head(self.ln(x))\n\n\ndef train(data, vocab_size, budget_s, seed, device):\n    t0 = time.time()\n    torch.manual_seed(seed)\n    model = GPT(vocab_size).to(device)\n    opt = torch.optim.AdamW(model.parameters(), lr=LR)\n    data = data.to(device)\n    while time.time() - t0 < budget_s - 1.0:\n        ix = torch.randint(len(data) - BLOCK - 1, (BATCH,), device=device)\n        ar = torch.arange(BLOCK, device=device)\n        x = data[ix[:, None] + ar]\n        y = data[ix[:, None] + ar + 1]\n        loss = F.cross_entropy(model(x).flatten(0, 1), y.flatten())\n        opt.zero_grad(set_to_none=True)\n        loss.backward()\n        opt.step()\n    return model\n",
+   "snapshot": "im-01M946V2KN1J9P41KM4JPQGCZ8",
+   "runs": [
+    {
+     "seed": 0,
+     "ok": true,
+     "train_s": 29.0,
+     "val": 1.792148905992508,
+     "test": 1.903559175133705,
+     "params": 826433,
+     "device": "cuda"
+    }
+   ],
+   "status": "screened_out",
+   "fails": 0,
+   "depth": 3,
+   "gate": null,
+   "val_mean": 1.792148905992508,
+   "val_sd": null
+  },
+  "n12": {
+   "id": "n12",
+   "name": "Noodle",
+   "parent": "n5",
+   "title": "Fused causal attention via SDPA",
+   "hypothesis": "Replace nn.MultiheadAttention and its per-step boolean mask with QKV projections feeding F.scaled_dot_product_attention(is_causal=True), which runs attention in fewer, fused kernels so more gradient steps fit into the fixed wall-clock budget.",
+   "code": "\"\"\"Editable research surface. The agent may rewrite anything in this file.\n\nContract: train(data, vocab_size, budget_s, seed, device) -> nn.Module\n  - data: 1-D LongTensor of training tokens (char ids)\n  - the returned model maps idx (B, T) -> logits (B, T, vocab_size)\n  - the model must expose an int attribute `block_size` (max context length)\n  - training must finish within budget_s seconds of wall clock\n\"\"\"\nimport math\nimport time\n\nimport torch\nimport torch.nn as nn\nimport torch.nn.functional as F\n\nN_LAYER, N_HEAD, N_EMBD, BLOCK, BATCH, LR = 4, 4, 128, 128, 64, 1e-3\n\n\nclass Block(nn.Module):\n    def __init__(self):\n        super().__init__()\n        self.ln1 = nn.LayerNorm(N_EMBD)\n        self.qkv = nn.Linear(N_EMBD, 3 * N_EMBD)\n        self.proj = nn.Linear(N_EMBD, N_EMBD)\n        self.ln2 = nn.LayerNorm(N_EMBD)\n        self.mlp = nn.Sequential(nn.Linear(N_EMBD, 4 * N_EMBD), nn.GELU(), nn.Linear(4 * N_EMBD, N_EMBD))\n\n    def forward(self, x):\n        B, T, C = x.shape\n        h = self.ln1(x)\n        q, k, v = self.qkv(h).split(N_EMBD, dim=2)\n        q = q.view(B, T, N_HEAD, C // N_HEAD).transpose(1, 2)\n        k = k.view(B, T, N_HEAD, C // N_HEAD).transpose(1, 2)\n        v = v.view(B, T, N_HEAD, C // N_HEAD).transpose(1, 2)\n        y = F.scaled_dot_product_attention(q, k, v, is_causal=True)\n        y = y.transpose(1, 2).contiguous().view(B, T, C)\n        x = x + self.proj(y)\n        return x + self.mlp(self.ln2(x))\n\n\nclass GPT(nn.Module):\n    def __init__(self, vocab_size):\n        super().__init__()\n        self.block_size = BLOCK\n        self.tok = nn.Embedding(vocab_size, N_EMBD)\n        self.pos = nn.Embedding(BLOCK, N_EMBD)\n        self.blocks = nn.ModuleList([Block() for _ in range(N_LAYER)])\n        self.ln = nn.LayerNorm(N_EMBD)\n        self.head = nn.Linear(N_EMBD, vocab_size)\n\n    def forward(self, idx):\n        T = idx.shape[1]\n        x = self.tok(idx) + self.pos(torch.arange(T, device=idx.device))\n        for b in self.blocks:\n            x = b(x)\n        return self.head(self.ln(x))\n\n\ndef train(data, vocab_size, budget_s, seed, device):\n    t0 = time.time()\n    torch.manual_seed(seed)\n    model = GPT(vocab_size).to(device)\n    opt = torch.optim.AdamW(model.parameters(), lr=LR)\n    data = data.to(device)\n    while time.time() - t0 < budget_s - 1.0:\n        ix = torch.randint(len(data) - BLOCK - 1, (BATCH,), device=device)\n        ar = torch.arange(BLOCK, device=device)\n        x = data[ix[:, None] + ar]\n        y = data[ix[:, None] + ar + 1]\n        loss = F.cross_entropy(model(x).flatten(0, 1), y.flatten())\n        opt.zero_grad(set_to_none=True)\n        loss.backward()\n        opt.step()\n    return model\n",
+   "snapshot": "im-01M946V3EYVV3T4B3MX3A6D0W9",
+   "runs": [
+    {
+     "seed": 0,
+     "ok": true,
+     "train_s": 29.01,
+     "val": 1.5857248276472091,
+     "test": 1.7828901082277298,
+     "params": 826433,
+     "device": "cuda"
+    },
+    {
+     "seed": 1,
+     "ok": true,
+     "train_s": 29.01,
+     "val": 1.5887939751148223,
+     "test": 1.7944411784410477,
+     "params": 826433,
+     "device": "cuda"
+    },
+    {
+     "seed": 2,
+     "ok": true,
+     "train_s": 29.01,
+     "val": 1.5979310333728791,
+     "test": 1.8029212176799774,
+     "params": 826433,
+     "device": "cuda"
+    },
+    {
+     "seed": 3,
+     "ok": true,
+     "train_s": 29.01,
+     "val": 1.5869758784770966,
+     "test": 1.789602592587471,
+     "params": 826433,
+     "device": "cuda"
+    }
+   ],
+   "status": "promoted",
+   "fails": 0,
+   "depth": 3,
+   "gate": {
+    "p": 0.003264054685184385,
+    "t": -5.8394390087262495,
+    "delta": -0.05901359543204321,
+    "promote": true
+   },
+   "val_mean": 1.5898564286530017,
+   "val_sd": 0.005528584661859047
+  },
+  "n13": {
+   "id": "n13",
+   "name": "Maple",
+   "parent": "n10",
+   "title": "Halve batch size to 32",
+   "hypothesis": "Cut BATCH from 64 to 32 so that kernel-launch-bound step time yields roughly twice as many optimizer updates within the budget, since the run is step-starved and the rejected batch-128 result showed that fewer updates hurt more than reduced gradient noise helps.",
+   "code": "\"\"\"Editable research surface. The agent may rewrite anything in this file.\n\nContract: train(data, vocab_size, budget_s, seed, device) -> nn.Module\n  - data: 1-D LongTensor of training tokens (char ids)\n  - the returned model maps idx (B, T) -> logits (B, T, vocab_size)\n  - the model must expose an int attribute `block_size` (max context length)\n  - training must finish within budget_s seconds of wall clock\n\"\"\"\nimport math\nimport time\n\nimport torch\nimport torch.nn as nn\nimport torch.nn.functional as F\n\nN_LAYER, N_HEAD, N_EMBD, BLOCK, BATCH, LR = 4, 4, 128, 128, 32, 3e-3\n\n\nclass Block(nn.Module):\n    def __init__(self):\n        super().__init__()\n        self.ln1 = nn.LayerNorm(N_EMBD)\n        self.attn = nn.MultiheadAttention(N_EMBD, N_HEAD, batch_first=True)\n        self.ln2 = nn.LayerNorm(N_EMBD)\n        self.mlp = nn.Sequential(nn.Linear(N_EMBD, 4 * N_EMBD), nn.GELU(), nn.Linear(4 * N_EMBD, N_EMBD))\n\n    def forward(self, x, mask):\n        h = self.ln1(x)\n        x = x + self.attn(h, h, h, attn_mask=mask, need_weights=False)[0]\n        return x + self.mlp(self.ln2(x))\n\n\nclass GPT(nn.Module):\n    def __init__(self, vocab_size):\n        super().__init__()\n        self.block_size = BLOCK\n        self.tok = nn.Embedding(vocab_size, N_EMBD)\n        self.pos = nn.Embedding(BLOCK, N_EMBD)\n        self.blocks = nn.ModuleList([Block() for _ in range(N_LAYER)])\n        self.ln = nn.LayerNorm(N_EMBD)\n        self.head = nn.Linear(N_EMBD, vocab_size)\n\n    def forward(self, idx):\n        T = idx.shape[1]\n        x = self.tok(idx) + self.pos(torch.arange(T, device=idx.device))\n        mask = torch.triu(torch.ones(T, T, dtype=torch.bool, device=idx.device), 1)\n        for b in self.blocks:\n            x = b(x, mask)\n        return self.head(self.ln(x))\n\n\ndef train(data, vocab_size, budget_s, seed, device):\n    t0 = time.time()\n    torch.manual_seed(seed)\n    model = GPT(vocab_size).to(device)\n    opt = torch.optim.AdamW(model.parameters(), lr=LR)\n    data = data.to(device)\n    while time.time() - t0 < budget_s - 1.0:\n        ix = torch.randint(len(data) - BLOCK - 1, (BATCH,), device=device)\n        ar = torch.arange(BLOCK, device=device)\n        x = data[ix[:, None] + ar]\n        y = data[ix[:, None] + ar + 1]\n        loss = F.cross_entropy(model(x).flatten(0, 1), y.flatten())\n        opt.zero_grad(set_to_none=True)\n        loss.backward()\n        opt.step()\n    return model\n",
+   "snapshot": "im-01M946XVFC60734WW03NNW1C76",
+   "runs": [
+    {
+     "seed": 0,
+     "ok": true,
+     "train_s": 29.01,
+     "val": 1.5184130758047103,
+     "test": 1.774089327454567,
+     "params": 826433,
+     "device": "cuda"
+    },
+    {
+     "seed": 1,
+     "ok": true,
+     "train_s": 29.01,
+     "val": 1.5188732713460922,
+     "test": 1.759549006819725,
+     "params": 826433,
+     "device": "cuda"
+    },
+    {
+     "seed": 2,
+     "ok": true,
+     "train_s": 29.0,
+     "val": 1.5119308531284332,
+     "test": 1.761691653728485,
+     "params": 826433,
+     "device": "cuda"
+    },
+    {
+     "seed": 3,
+     "ok": true,
+     "train_s": 29.0,
+     "val": 1.5146795004606246,
+     "test": 1.775139284133911,
+     "params": 826433,
+     "device": "cuda"
+    }
+   ],
+   "status": "promoted",
+   "fails": 0,
+   "depth": 4,
+   "gate": {
+    "p": 0.012014786585694697,
+    "t": -3.6109490720804143,
+    "delta": -0.01666808575391765,
+    "promote": true
+   },
+   "val_mean": 1.5159741751849651,
+   "val_sd": 0.003285200687889988
+  },
+  "n14": {
+   "id": "n14",
+   "name": "Sesame",
+   "parent": "n10",
+   "title": "Double context length to 256",
+   "hypothesis": "Raise BLOCK from 128 to 256 (enlarging the positional table to match), because char-level prediction improves with longer visible history and the harness scores at the model's block_size, so more context per position should lower validation cross-entropy at negligible compute cost for this tiny model.",
+   "code": "\"\"\"Editable research surface. The agent may rewrite anything in this file.\n\nContract: train(data, vocab_size, budget_s, seed, device) -> nn.Module\n  - data: 1-D LongTensor of training tokens (char ids)\n  - the returned model maps idx (B, T) -> logits (B, T, vocab_size)\n  - the model must expose an int attribute `block_size` (max context length)\n  - training must finish within budget_s seconds of wall clock\n\"\"\"\nimport math\nimport time\n\nimport torch\nimport torch.nn as nn\nimport torch.nn.functional as F\n\nN_LAYER, N_HEAD, N_EMBD, BLOCK, BATCH, LR = 4, 4, 128, 256, 64, 3e-3\n\n\nclass Block(nn.Module):\n    def __init__(self):\n        super().__init__()\n        self.ln1 = nn.LayerNorm(N_EMBD)\n        self.attn = nn.MultiheadAttention(N_EMBD, N_HEAD, batch_first=True)\n        self.ln2 = nn.LayerNorm(N_EMBD)\n        self.mlp = nn.Sequential(nn.Linear(N_EMBD, 4 * N_EMBD), nn.GELU(), nn.Linear(4 * N_EMBD, N_EMBD))\n\n    def forward(self, x, mask):\n        h = self.ln1(x)\n        x = x + self.attn(h, h, h, attn_mask=mask, need_weights=False)[0]\n        return x + self.mlp(self.ln2(x))\n\n\nclass GPT(nn.Module):\n    def __init__(self, vocab_size):\n        super().__init__()\n        self.block_size = BLOCK\n        self.tok = nn.Embedding(vocab_size, N_EMBD)\n        self.pos = nn.Embedding(BLOCK, N_EMBD)\n        self.blocks = nn.ModuleList([Block() for _ in range(N_LAYER)])\n        self.ln = nn.LayerNorm(N_EMBD)\n        self.head = nn.Linear(N_EMBD, vocab_size)\n\n    def forward(self, idx):\n        T = idx.shape[1]\n        x = self.tok(idx) + self.pos(torch.arange(T, device=idx.device))\n        mask = torch.triu(torch.ones(T, T, dtype=torch.bool, device=idx.device), 1)\n        for b in self.blocks:\n            x = b(x, mask)\n        return self.head(self.ln(x))\n\n\ndef train(data, vocab_size, budget_s, seed, device):\n    t0 = time.time()\n    torch.manual_seed(seed)\n    model = GPT(vocab_size).to(device)\n    opt = torch.optim.AdamW(model.parameters(), lr=LR)\n    data = data.to(device)\n    while time.time() - t0 < budget_s - 1.0:\n        ix = torch.randint(len(data) - BLOCK - 1, (BATCH,), device=device)\n        ar = torch.arange(BLOCK, device=device)\n        x = data[ix[:, None] + ar]\n        y = data[ix[:, None] + ar + 1]\n        loss = F.cross_entropy(model(x).flatten(0, 1), y.flatten())\n        opt.zero_grad(set_to_none=True)\n        loss.backward()\n        opt.step()\n    return model\n",
+   "snapshot": "im-01M946XT69SPSAP07XAQQSZ0NB",
+   "runs": [
+    {
+     "seed": 0,
+     "ok": true,
+     "train_s": 29.03,
+     "val": 1.7228993684053422,
+     "test": 1.9122042894363402,
+     "params": 842817,
+     "device": "cuda"
+    }
+   ],
+   "status": "screened_out",
+   "fails": 0,
+   "depth": 4,
+   "gate": null,
+   "val_mean": 1.7228993684053422,
+   "val_sd": null
+  },
+  "n15": {
+   "id": "n15",
+   "name": "Truffle",
+   "parent": "n10",
+   "title": "Anneal learning rate only late",
+   "hypothesis": "Hold the constant 3e-3 for the first ~80% of the budget and linearly decay it to ~10% of peak over the final ~20%, a material change from the rejected whole-run cosine-to-zero that keeps the high average step size (the main source of gains so far) while still letting the weights settle into a lower-loss point right before scoring.",
+   "code": "\"\"\"Editable research surface. The agent may rewrite anything in this file.\n\nContract: train(data, vocab_size, budget_s, seed, device) -> nn.Module\n  - data: 1-D LongTensor of training tokens (char ids)\n  - the returned model maps idx (B, T) -> logits (B, T, vocab_size)\n  - the model must expose an int attribute `block_size` (max context length)\n  - training must finish within budget_s seconds of wall clock\n\"\"\"\nimport math\nimport time\n\nimport torch\nimport torch.nn as nn\nimport torch.nn.functional as F\n\nN_LAYER, N_HEAD, N_EMBD, BLOCK, BATCH, LR = 4, 4, 128, 128, 64, 3e-3\n\n\nclass Block(nn.Module):\n    def __init__(self):\n        super().__init__()\n        self.ln1 = nn.LayerNorm(N_EMBD)\n        self.attn = nn.MultiheadAttention(N_EMBD, N_HEAD, batch_first=True)\n        self.ln2 = nn.LayerNorm(N_EMBD)\n        self.mlp = nn.Sequential(nn.Linear(N_EMBD, 4 * N_EMBD), nn.GELU(), nn.Linear(4 * N_EMBD, N_EMBD))\n\n    def forward(self, x, mask):\n        h = self.ln1(x)\n        x = x + self.attn(h, h, h, attn_mask=mask, need_weights=False)[0]\n        return x + self.mlp(self.ln2(x))\n\n\nclass GPT(nn.Module):\n    def __init__(self, vocab_size):\n        super().__init__()\n        self.block_size = BLOCK\n        self.tok = nn.Embedding(vocab_size, N_EMBD)\n        self.pos = nn.Embedding(BLOCK, N_EMBD)\n        self.blocks = nn.ModuleList([Block() for _ in range(N_LAYER)])\n        self.ln = nn.LayerNorm(N_EMBD)\n        self.head = nn.Linear(N_EMBD, vocab_size)\n\n    def forward(self, idx):\n        T = idx.shape[1]\n        x = self.tok(idx) + self.pos(torch.arange(T, device=idx.device))\n        mask = torch.triu(torch.ones(T, T, dtype=torch.bool, device=idx.device), 1)\n        for b in self.blocks:\n            x = b(x, mask)\n        return self.head(self.ln(x))\n\n\ndef train(data, vocab_size, budget_s, seed, device):\n    t0 = time.time()\n    torch.manual_seed(seed)\n    model = GPT(vocab_size).to(device)\n    opt = torch.optim.AdamW(model.parameters(), lr=LR)\n    data = data.to(device)\n    train_s = budget_s - 1.0\n    while time.time() - t0 < train_s:\n        # Anneal learning rate only late: constant LR for the first ~80% of\n        # the budget, then linear decay to ~10% of peak over the final ~20%.\n        progress = (time.time() - t0) / train_s\n        if progress < 0.8:\n            lr = LR\n        else:\n            lr = LR * (1.0 - 0.9 * (progress - 0.8) / 0.2)\n        for g in opt.param_groups:\n            g[\"lr\"] = lr\n        ix = torch.randint(len(data) - BLOCK - 1, (BATCH,), device=device)\n        ar = torch.arange(BLOCK, device=device)\n        x = data[ix[:, None] + ar]\n        y = data[ix[:, None] + ar + 1]\n        loss = F.cross_entropy(model(x).flatten(0, 1), y.flatten())\n        opt.zero_grad(set_to_none=True)\n        loss.backward()\n        opt.step()\n    return model\n",
+   "snapshot": "im-01M946XTKB09XZW075GE58EBGM",
+   "runs": [
+    {
+     "seed": 0,
+     "ok": true,
+     "train_s": 29.01,
+     "val": 1.4886408686637878,
+     "test": 1.7099890142679215,
+     "params": 826433,
+     "device": "cuda"
+    },
+    {
+     "seed": 1,
+     "ok": true,
+     "train_s": 29.01,
+     "val": 1.4855076044797897,
+     "test": 1.7198830664157867,
+     "params": 826433,
+     "device": "cuda"
+    },
+    {
+     "seed": 2,
+     "ok": true,
+     "train_s": 29.03,
+     "val": 1.492807012796402,
+     "test": 1.745886117219925,
+     "params": 826433,
+     "device": "cuda"
+    },
+    {
+     "seed": 3,
+     "ok": true,
+     "train_s": 29.02,
+     "val": 1.4884533315896988,
+     "test": 1.7247964501380921,
+     "params": 826433,
+     "device": "cuda"
+    }
+   ],
+   "status": "promoted",
+   "fails": 0,
+   "depth": 4,
+   "gate": {
+    "p": 0.0004697784786262333,
+    "t": -9.587388757429798,
+    "delta": -0.043790056556463286,
+    "promote": true
+   },
+   "val_mean": 1.4888522043824195,
+   "val_sd": 0.0030017006507822622
+  },
+  "n16": {
+   "id": "n16",
+   "name": "Bao",
+   "parent": "n10",
+   "title": "Use fused scaled-dot-product attention",
+   "hypothesis": "Replace nn.MultiheadAttention and the per-forward boolean mask with a hand-rolled QKV projection using F.scaled_dot_product_attention(is_causal=True), which executes attention in fewer fused kernels and eliminates mask-construction overhead so more gradient steps fit in the same wall-clock budget.",
+   "code": "\"\"\"Editable research surface. The agent may rewrite anything in this file.\n\nContract: train(data, vocab_size, budget_s, seed, device) -> nn.Module\n  - data: 1-D LongTensor of training tokens (char ids)\n  - the returned model maps idx (B, T) -> logits (B, T, vocab_size)\n  - the model must expose an int attribute `block_size` (max context length)\n  - training must finish within budget_s seconds of wall clock\n\"\"\"\nimport math\nimport time\n\nimport torch\nimport torch.nn as nn\nimport torch.nn.functional as F\n\nN_LAYER, N_HEAD, N_EMBD, BLOCK, BATCH, LR = 4, 4, 128, 128, 64, 3e-3\n\n\nclass Block(nn.Module):\n    def __init__(self):\n        super().__init__()\n        self.ln1 = nn.LayerNorm(N_EMBD)\n        self.qkv = nn.Linear(N_EMBD, 3 * N_EMBD)\n        self.proj = nn.Linear(N_EMBD, N_EMBD)\n        self.ln2 = nn.LayerNorm(N_EMBD)\n        self.mlp = nn.Sequential(nn.Linear(N_EMBD, 4 * N_EMBD), nn.GELU(), nn.Linear(4 * N_EMBD, N_EMBD))\n\n    def forward(self, x):\n        B, T, C = x.shape\n        h = self.ln1(x)\n        q, k, v = self.qkv(h).split(N_EMBD, dim=2)\n        q = q.view(B, T, N_HEAD, C // N_HEAD).transpose(1, 2)\n        k = k.view(B, T, N_HEAD, C // N_HEAD).transpose(1, 2)\n        v = v.view(B, T, N_HEAD, C // N_HEAD).transpose(1, 2)\n        y = F.scaled_dot_product_attention(q, k, v, is_causal=True)\n        y = y.transpose(1, 2).contiguous().view(B, T, C)\n        x = x + self.proj(y)\n        return x + self.mlp(self.ln2(x))\n\n\nclass GPT(nn.Module):\n    def __init__(self, vocab_size):\n        super().__init__()\n        self.block_size = BLOCK\n        self.tok = nn.Embedding(vocab_size, N_EMBD)\n        self.pos = nn.Embedding(BLOCK, N_EMBD)\n        self.blocks = nn.ModuleList([Block() for _ in range(N_LAYER)])\n        self.ln = nn.LayerNorm(N_EMBD)\n        self.head = nn.Linear(N_EMBD, vocab_size)\n\n    def forward(self, idx):\n        T = idx.shape[1]\n        x = self.tok(idx) + self.pos(torch.arange(T, device=idx.device))\n        for b in self.blocks:\n            x = b(x)\n        return self.head(self.ln(x))\n\n\ndef train(data, vocab_size, budget_s, seed, device):\n    t0 = time.time()\n    torch.manual_seed(seed)\n    model = GPT(vocab_size).to(device)\n    opt = torch.optim.AdamW(model.parameters(), lr=LR)\n    data = data.to(device)\n    while time.time() - t0 < budget_s - 1.0:\n        ix = torch.randint(len(data) - BLOCK - 1, (BATCH,), device=device)\n        ar = torch.arange(BLOCK, device=device)\n        x = data[ix[:, None] + ar]\n        y = data[ix[:, None] + ar + 1]\n        loss = F.cross_entropy(model(x).flatten(0, 1), y.flatten())\n        opt.zero_grad(set_to_none=True)\n        loss.backward()\n        opt.step()\n    return model\n",
+   "snapshot": "im-01M946XV2EJB7F9EQB92301NR7",
+   "runs": [
+    {
+     "seed": 0,
+     "ok": true,
+     "train_s": 29.01,
+     "val": 1.5085842221975327,
+     "test": 1.755574294924736,
+     "params": 826433,
+     "device": "cuda"
+    },
+    {
+     "seed": 1,
+     "ok": true,
+     "train_s": 29.01,
+     "val": 1.5109589666128158,
+     "test": 1.7429828822612763,
+     "params": 826433,
+     "device": "cuda"
+    },
+    {
+     "seed": 2,
+     "ok": true,
+     "train_s": 29.01,
+     "val": 1.5128531992435454,
+     "test": 1.7779386311769485,
+     "params": 826433,
+     "device": "cuda"
+    },
+    {
+     "seed": 3,
+     "ok": true,
+     "train_s": 29.02,
+     "val": 1.5118361562490463,
+     "test": 1.7530278742313385,
+     "params": 826433,
+     "device": "cuda"
+    }
+   ],
+   "status": "promoted",
+   "fails": 0,
+   "depth": 4,
+   "gate": {
+    "p": 0.006663004841078322,
+    "t": -4.8955069390779835,
+    "delta": -0.021584124863147647,
+    "promote": true
+   },
+   "val_mean": 1.5110581360757351,
+   "val_sd": 0.0018218718968546666
+  },
+  "n17": {
+   "id": "n17",
+   "name": "Olive",
+   "parent": "n15",
+   "title": "Raise learning rate to 6e-3",
+   "hypothesis": "Increase the peak learning rate from 3e-3 to 6e-3 while keeping the late anneal, because the run is still step-starved and the two previous LR increases gave the largest gains, so a bigger constant step size should reach a lower loss before the budget expires.",
+   "code": "\"\"\"Editable research surface. The agent may rewrite anything in this file.\n\nContract: train(data, vocab_size, budget_s, seed, device) -> nn.Module\n  - data: 1-D LongTensor of training tokens (char ids)\n  - the returned model maps idx (B, T) -> logits (B, T, vocab_size)\n  - the model must expose an int attribute `block_size` (max context length)\n  - training must finish within budget_s seconds of wall clock\n\"\"\"\nimport math\nimport time\n\nimport torch\nimport torch.nn as nn\nimport torch.nn.functional as F\n\nN_LAYER, N_HEAD, N_EMBD, BLOCK, BATCH, LR = 4, 4, 128, 128, 64, 6e-3\n\n\nclass Block(nn.Module):\n    def __init__(self):\n        super().__init__()\n        self.ln1 = nn.LayerNorm(N_EMBD)\n        self.attn = nn.MultiheadAttention(N_EMBD, N_HEAD, batch_first=True)\n        self.ln2 = nn.LayerNorm(N_EMBD)\n        self.mlp = nn.Sequential(nn.Linear(N_EMBD, 4 * N_EMBD), nn.GELU(), nn.Linear(4 * N_EMBD, N_EMBD))\n\n    def forward(self, x, mask):\n        h = self.ln1(x)\n        x = x + self.attn(h, h, h, attn_mask=mask, need_weights=False)[0]\n        return x + self.mlp(self.ln2(x))\n\n\nclass GPT(nn.Module):\n    def __init__(self, vocab_size):\n        super().__init__()\n        self.block_size = BLOCK\n        self.tok = nn.Embedding(vocab_size, N_EMBD)\n        self.pos = nn.Embedding(BLOCK, N_EMBD)\n        self.blocks = nn.ModuleList([Block() for _ in range(N_LAYER)])\n        self.ln = nn.LayerNorm(N_EMBD)\n        self.head = nn.Linear(N_EMBD, vocab_size)\n\n    def forward(self, idx):\n        T = idx.shape[1]\n        x = self.tok(idx) + self.pos(torch.arange(T, device=idx.device))\n        mask = torch.triu(torch.ones(T, T, dtype=torch.bool, device=idx.device), 1)\n        for b in self.blocks:\n            x = b(x, mask)\n        return self.head(self.ln(x))\n\n\ndef train(data, vocab_size, budget_s, seed, device):\n    t0 = time.time()\n    torch.manual_seed(seed)\n    model = GPT(vocab_size).to(device)\n    opt = torch.optim.AdamW(model.parameters(), lr=LR)\n    data = data.to(device)\n    train_s = budget_s - 1.0\n    while time.time() - t0 < train_s:\n        # Anneal learning rate only late: constant LR for the first ~80% of\n        # the budget, then linear decay to ~10% of peak over the final ~20%.\n        progress = (time.time() - t0) / train_s\n        if progress < 0.8:\n            lr = LR\n        else:\n            lr = LR * (1.0 - 0.9 * (progress - 0.8) / 0.2)\n        for g in opt.param_groups:\n            g[\"lr\"] = lr\n        ix = torch.randint(len(data) - BLOCK - 1, (BATCH,), device=device)\n        ar = torch.arange(BLOCK, device=device)\n        x = data[ix[:, None] + ar]\n        y = data[ix[:, None] + ar + 1]\n        loss = F.cross_entropy(model(x).flatten(0, 1), y.flatten())\n        opt.zero_grad(set_to_none=True)\n        loss.backward()\n        opt.step()\n    return model\n",
+   "snapshot": "im-01M9471CG551HQ7M3SNYK06XM0",
+   "runs": [
+    {
+     "seed": 0,
+     "ok": true,
+     "train_s": 29.01,
+     "val": 1.4630427569150926,
+     "test": 1.7284076720476151,
+     "params": 826433,
+     "device": "cuda"
+    },
+    {
+     "seed": 1,
+     "ok": true,
+     "train_s": 29.01,
+     "val": 1.4717556148767472,
+     "test": 1.7281228095293044,
+     "params": 826433,
+     "device": "cuda"
+    },
+    {
+     "seed": 2,
+     "ok": true,
+     "train_s": 29.0,
+     "val": 1.4722271889448166,
+     "test": 1.7273163735866546,
+     "params": 826433,
+     "device": "cuda"
+    },
+    {
+     "seed": 3,
+     "ok": true,
+     "train_s": 29.0,
+     "val": 1.472379696369171,
+     "test": 1.7336940109729766,
+     "params": 826433,
+     "device": "cuda"
+    }
+   ],
+   "status": "promoted",
+   "fails": 0,
+   "depth": 5,
+   "gate": {
+    "p": 0.00039743943259689215,
+    "t": -6.975018071839751,
+    "delta": -0.01900089010596262,
+    "promote": true
+   },
+   "val_mean": 1.4698513142764569,
+   "val_sd": 0.004546805126157852
+  },
+  "n18": {
+   "id": "n18",
+   "name": "Pickle",
+   "parent": "n15",
+   "title": "Halve batch size to 32",
+   "hypothesis": "Decrease BATCH from 64 to 32, since the rejected doubling to 128 showed that more updates matter more than lower gradient noise in this step-starved regime, so smaller batches should fit more optimizer steps per second and descend faster.",
+   "code": "\"\"\"Editable research surface. The agent may rewrite anything in this file.\n\nContract: train(data, vocab_size, budget_s, seed, device) -> nn.Module\n  - data: 1-D LongTensor of training tokens (char ids)\n  - the returned model maps idx (B, T) -> logits (B, T, vocab_size)\n  - the model must expose an int attribute `block_size` (max context length)\n  - training must finish within budget_s seconds of wall clock\n\"\"\"\nimport math\nimport time\n\nimport torch\nimport torch.nn as nn\nimport torch.nn.functional as F\n\nN_LAYER, N_HEAD, N_EMBD, BLOCK, BATCH, LR = 4, 4, 128, 128, 32, 3e-3\n\n\nclass Block(nn.Module):\n    def __init__(self):\n        super().__init__()\n        self.ln1 = nn.LayerNorm(N_EMBD)\n        self.attn = nn.MultiheadAttention(N_EMBD, N_HEAD, batch_first=True)\n        self.ln2 = nn.LayerNorm(N_EMBD)\n        self.mlp = nn.Sequential(nn.Linear(N_EMBD, 4 * N_EMBD), nn.GELU(), nn.Linear(4 * N_EMBD, N_EMBD))\n\n    def forward(self, x, mask):\n        h = self.ln1(x)\n        x = x + self.attn(h, h, h, attn_mask=mask, need_weights=False)[0]\n        return x + self.mlp(self.ln2(x))\n\n\nclass GPT(nn.Module):\n    def __init__(self, vocab_size):\n        super().__init__()\n        self.block_size = BLOCK\n        self.tok = nn.Embedding(vocab_size, N_EMBD)\n        self.pos = nn.Embedding(BLOCK, N_EMBD)\n        self.blocks = nn.ModuleList([Block() for _ in range(N_LAYER)])\n        self.ln = nn.LayerNorm(N_EMBD)\n        self.head = nn.Linear(N_EMBD, vocab_size)\n\n    def forward(self, idx):\n        T = idx.shape[1]\n        x = self.tok(idx) + self.pos(torch.arange(T, device=idx.device))\n        mask = torch.triu(torch.ones(T, T, dtype=torch.bool, device=idx.device), 1)\n        for b in self.blocks:\n            x = b(x, mask)\n        return self.head(self.ln(x))\n\n\ndef train(data, vocab_size, budget_s, seed, device):\n    t0 = time.time()\n    torch.manual_seed(seed)\n    model = GPT(vocab_size).to(device)\n    opt = torch.optim.AdamW(model.parameters(), lr=LR)\n    data = data.to(device)\n    train_s = budget_s - 1.0\n    while time.time() - t0 < train_s:\n        # Anneal learning rate only late: constant LR for the first ~80% of\n        # the budget, then linear decay to ~10% of peak over the final ~20%.\n        progress = (time.time() - t0) / train_s\n        if progress < 0.8:\n            lr = LR\n        else:\n            lr = LR * (1.0 - 0.9 * (progress - 0.8) / 0.2)\n        for g in opt.param_groups:\n            g[\"lr\"] = lr\n        ix = torch.randint(len(data) - BLOCK - 1, (BATCH,), device=device)\n        ar = torch.arange(BLOCK, device=device)\n        x = data[ix[:, None] + ar]\n        y = data[ix[:, None] + ar + 1]\n        loss = F.cross_entropy(model(x).flatten(0, 1), y.flatten())\n        opt.zero_grad(set_to_none=True)\n        loss.backward()\n        opt.step()\n    return model\n",
+   "snapshot": "im-01M9471CPPT87K40992X4TB8RA",
+   "runs": [
+    {
+     "seed": 0,
+     "ok": true,
+     "train_s": 29.01,
+     "val": 1.462490078806877,
+     "test": 1.7150078684091568,
+     "params": 826433,
+     "device": "cuda"
+    },
+    {
+     "seed": 1,
+     "ok": true,
+     "train_s": 29.01,
+     "val": 1.4720828503370285,
+     "test": 1.721272200345993,
+     "params": 826433,
+     "device": "cuda"
+    },
+    {
+     "seed": 2,
+     "ok": true,
+     "train_s": 29.01,
+     "val": 1.460103851556778,
+     "test": 1.7234072536230087,
+     "params": 826433,
+     "device": "cuda"
+    },
+    {
+     "seed": 3,
+     "ok": true,
+     "train_s": 29.01,
+     "val": 1.4640465289354325,
+     "test": 1.7383133143186569,
+     "params": 826433,
+     "device": "cuda"
+    }
+   ],
+   "status": "promoted",
+   "fails": 0,
+   "depth": 5,
+   "gate": {
+    "p": 0.0002872502619898418,
+    "t": -8.058208150774217,
+    "delta": -0.024171376973390446,
+    "promote": true
+   },
+   "val_mean": 1.464680827409029,
+   "val_sd": 0.0051942392888711065
+  },
+  "n19": {
+   "id": "n19",
+   "name": "Churro",
+   "parent": "n15",
+   "title": "Switch to fused causal SDPA",
+   "hypothesis": "Replace nn.MultiheadAttention and its boolean mask with F.scaled_dot_product_attention(is_causal=True), which fuses attention into a single fast kernel and drops per-step mask construction, cutting step time so more updates fit in the budget.",
+   "code": "\"\"\"Editable research surface. The agent may rewrite anything in this file.\n\nContract: train(data, vocab_size, budget_s, seed, device) -> nn.Module\n  - data: 1-D LongTensor of training tokens (char ids)\n  - the returned model maps idx (B, T) -> logits (B, T, vocab_size)\n  - the model must expose an int attribute `block_size` (max context length)\n  - training must finish within budget_s seconds of wall clock\n\"\"\"\nimport math\nimport time\n\nimport torch\nimport torch.nn as nn\nimport torch.nn.functional as F\n\nN_LAYER, N_HEAD, N_EMBD, BLOCK, BATCH, LR = 4, 4, 128, 128, 64, 3e-3\n\n\nclass Block(nn.Module):\n    def __init__(self):\n        super().__init__()\n        self.ln1 = nn.LayerNorm(N_EMBD)\n        self.qkv = nn.Linear(N_EMBD, 3 * N_EMBD)\n        self.proj = nn.Linear(N_EMBD, N_EMBD)\n        self.ln2 = nn.LayerNorm(N_EMBD)\n        self.mlp = nn.Sequential(nn.Linear(N_EMBD, 4 * N_EMBD), nn.GELU(), nn.Linear(4 * N_EMBD, N_EMBD))\n\n    def forward(self, x):\n        B, T, C = x.shape\n        q, k, v = self.qkv(self.ln1(x)).split(N_EMBD, dim=2)\n        q = q.view(B, T, N_HEAD, C // N_HEAD).transpose(1, 2)\n        k = k.view(B, T, N_HEAD, C // N_HEAD).transpose(1, 2)\n        v = v.view(B, T, N_HEAD, C // N_HEAD).transpose(1, 2)\n        y = F.scaled_dot_product_attention(q, k, v, is_causal=True)\n        y = y.transpose(1, 2).contiguous().view(B, T, C)\n        x = x + self.proj(y)\n        return x + self.mlp(self.ln2(x))\n\n\nclass GPT(nn.Module):\n    def __init__(self, vocab_size):\n        super().__init__()\n        self.block_size = BLOCK\n        self.tok = nn.Embedding(vocab_size, N_EMBD)\n        self.pos = nn.Embedding(BLOCK, N_EMBD)\n        self.blocks = nn.ModuleList([Block() for _ in range(N_LAYER)])\n        self.ln = nn.LayerNorm(N_EMBD)\n        self.head = nn.Linear(N_EMBD, vocab_size)\n\n    def forward(self, idx):\n        T = idx.shape[1]\n        x = self.tok(idx) + self.pos(torch.arange(T, device=idx.device))\n        for b in self.blocks:\n            x = b(x)\n        return self.head(self.ln(x))\n\n\ndef train(data, vocab_size, budget_s, seed, device):\n    t0 = time.time()\n    torch.manual_seed(seed)\n    model = GPT(vocab_size).to(device)\n    opt = torch.optim.AdamW(model.parameters(), lr=LR)\n    data = data.to(device)\n    train_s = budget_s - 1.0\n    while time.time() - t0 < train_s:\n        # Anneal learning rate only late: constant LR for the first ~80% of\n        # the budget, then linear decay to ~10% of peak over the final ~20%.\n        progress = (time.time() - t0) / train_s\n        if progress < 0.8:\n            lr = LR\n        else:\n            lr = LR * (1.0 - 0.9 * (progress - 0.8) / 0.2)\n        for g in opt.param_groups:\n            g[\"lr\"] = lr\n        ix = torch.randint(len(data) - BLOCK - 1, (BATCH,), device=device)\n        ar = torch.arange(BLOCK, device=device)\n        x = data[ix[:, None] + ar]\n        y = data[ix[:, None] + ar + 1]\n        loss = F.cross_entropy(model(x).flatten(0, 1), y.flatten())\n        opt.zero_grad(set_to_none=True)\n        loss.backward()\n        opt.step()\n    return model\n",
+   "snapshot": "im-01M9471DED5K50CQFGRH5T1FZH",
+   "runs": [
+    {
+     "seed": 0,
+     "ok": true,
+     "train_s": 29.01,
+     "val": 1.4643207371234894,
+     "test": 1.727605375647545,
+     "params": 826433,
+     "device": "cuda"
+    },
+    {
+     "seed": 1,
+     "ok": true,
+     "train_s": 29.02,
+     "val": 1.46152922809124,
+     "test": 1.6981232970952989,
+     "params": 826433,
+     "device": "cuda"
+    },
+    {
+     "seed": 2,
+     "ok": true,
+     "train_s": 29.02,
+     "val": 1.4654011636972428,
+     "test": 1.727178978919983,
+     "params": 826433,
+     "device": "cuda"
+    },
+    {
+     "seed": 3,
+     "ok": true,
+     "train_s": 29.01,
+     "val": 1.4619826138019563,
+     "test": 1.7118298619985581,
+     "params": 826433,
+     "device": "cuda"
+    }
+   ],
+   "status": "promoted",
+   "fails": 0,
+   "depth": 5,
+   "gate": {
+    "p": 1.4179061506326817e-05,
+    "t": -14.477121751239176,
+    "delta": -0.025543768703937264,
+    "promote": true
+   },
+   "val_mean": 1.4633084356784822,
+   "val_sd": 0.0018554108316708496
+  },
+  "n20": {
+   "id": "n20",
+   "name": "Mango",
+   "parent": "n15",
+   "title": "Compile model with torch.compile",
+   "hypothesis": "Wrap the model in torch.compile so kernel fusion and eliminated Python/kernel-launch overhead shorten each training step, buying more gradient updates within the fixed wall-clock budget (the one-time compile warmup amortizes over the run).",
+   "code": "\"\"\"Editable research surface. The agent may rewrite anything in this file.\n\nContract: train(data, vocab_size, budget_s, seed, device) -> nn.Module\n  - data: 1-D LongTensor of training tokens (char ids)\n  - the returned model maps idx (B, T) -> logits (B, T, vocab_size)\n  - the model must expose an int attribute `block_size` (max context length)\n  - training must finish within budget_s seconds of wall clock\n\"\"\"\nimport math\nimport time\n\nimport torch\nimport torch.nn as nn\nimport torch.nn.functional as F\n\nN_LAYER, N_HEAD, N_EMBD, BLOCK, BATCH, LR = 4, 4, 128, 128, 64, 3e-3\n\n\nclass Block(nn.Module):\n    def __init__(self):\n        super().__init__()\n        self.ln1 = nn.LayerNorm(N_EMBD)\n        self.attn = nn.MultiheadAttention(N_EMBD, N_HEAD, batch_first=True)\n        self.ln2 = nn.LayerNorm(N_EMBD)\n        self.mlp = nn.Sequential(nn.Linear(N_EMBD, 4 * N_EMBD), nn.GELU(), nn.Linear(4 * N_EMBD, N_EMBD))\n\n    def forward(self, x, mask):\n        h = self.ln1(x)\n        x = x + self.attn(h, h, h, attn_mask=mask, need_weights=False)[0]\n        return x + self.mlp(self.ln2(x))\n\n\nclass GPT(nn.Module):\n    def __init__(self, vocab_size):\n        super().__init__()\n        self.block_size = BLOCK\n        self.tok = nn.Embedding(vocab_size, N_EMBD)\n        self.pos = nn.Embedding(BLOCK, N_EMBD)\n        self.blocks = nn.ModuleList([Block() for _ in range(N_LAYER)])\n        self.ln = nn.LayerNorm(N_EMBD)\n        self.head = nn.Linear(N_EMBD, vocab_size)\n\n    def forward(self, idx):\n        T = idx.shape[1]\n        x = self.tok(idx) + self.pos(torch.arange(T, device=idx.device))\n        mask = torch.triu(torch.ones(T, T, dtype=torch.bool, device=idx.device), 1)\n        for b in self.blocks:\n            x = b(x, mask)\n        return self.head(self.ln(x))\n\n\ndef train(data, vocab_size, budget_s, seed, device):\n    t0 = time.time()\n    torch.manual_seed(seed)\n    model = GPT(vocab_size).to(device)\n    # Compile the model so kernel fusion and reduced Python/kernel-launch\n    # overhead shorten each training step, buying more gradient updates within\n    # the fixed wall-clock budget (the one-time compile warmup amortizes).\n    model = torch.compile(model)\n    opt = torch.optim.AdamW(model.parameters(), lr=LR)\n    data = data.to(device)\n    train_s = budget_s - 1.0\n    while time.time() - t0 < train_s:\n        # Anneal learning rate only late: constant LR for the first ~80% of\n        # the budget, then linear decay to ~10% of peak over the final ~20%.\n        progress = (time.time() - t0) / train_s\n        if progress < 0.8:\n            lr = LR\n        else:\n            lr = LR * (1.0 - 0.9 * (progress - 0.8) / 0.2)\n        for g in opt.param_groups:\n            g[\"lr\"] = lr\n        ix = torch.randint(len(data) - BLOCK - 1, (BATCH,), device=device)\n        ar = torch.arange(BLOCK, device=device)\n        x = data[ix[:, None] + ar]\n        y = data[ix[:, None] + ar + 1]\n        loss = F.cross_entropy(model(x).flatten(0, 1), y.flatten())\n        opt.zero_grad(set_to_none=True)\n        loss.backward()\n        opt.step()\n    return model\n",
+   "snapshot": "im-01M9471EB80BPX52GX64BYZZWQ",
+   "runs": [
+    {
+     "seed": 0,
+     "ok": true,
+     "train_s": 29.01,
+     "val": 2.4784842848777773,
+     "test": 2.4559973955154417,
+     "params": 826433,
+     "device": "cuda"
+    }
+   ],
+   "status": "screened_out",
+   "fails": 0,
+   "depth": 5,
+   "gate": null,
+   "val_mean": 2.4784842848777773,
+   "val_sd": null
+  }
+ },
+ "events": [
+  {
+   "t": 4,
+   "msg": "6 GPU workers ready",
+   "node": null
+  },
+  {
+   "t": 39,
+   "msg": "root Mochi: val 2.1074\u00b10.015 (n=4)",
+   "node": "n0"
+  },
+  {
+   "t": 39,
+   "msg": "expanding Mochi (val 2.1074\u00b10.015 (n=4), depth 0)",
+   "node": "n0"
+  },
+  {
+   "t": 91,
+   "msg": "  Tofu screened out (2.4408): Time-based cosine LR decay",
+   "node": "n4"
+  },
+  {
+   "t": 91,
+   "msg": "  Biscuit screened out (2.5971): Tie embedding and head",
+   "node": "n1"
+  },
+  {
+   "t": 125,
+   "msg": "  Yuzu promoted: Vectorized batch gathering | val 2.0204\u00b10.021 (n=4) \u0394=-0.0870 p=0.000",
+   "node": "n2"
+  },
+  {
+   "t": 125,
+   "msg": "  Pumpkin promoted: Fused SDPA causal attention | val 2.0278\u00b10.013 (n=4) \u0394=-0.0796 p=0.000",
+   "node": "n3"
+  },
+  {
+   "t": 125,
+   "msg": "expanding Yuzu (val 2.0204\u00b10.021 (n=4), depth 1)",
+   "node": "n2"
+  },
+  {
+   "t": 177,
+   "msg": "  Dango screened out (2.2026): Mixed-precision autocast training",
+   "node": "n8"
+  },
+  {
+   "t": 177,
+   "msg": "  Miso screened out (2.0700): Double embedding width to 256",
+   "node": "n6"
+  },
+  {
+   "t": 211,
+   "msg": "  Clover promoted: Fused causal attention via SDPA | val 1.9349\u00b10.012 (n=4) \u0394=-0.0855 p=0.001",
+   "node": "n7"
+  },
+  {
+   "t": 211,
+   "msg": "  Peanut promoted: Raise learning rate to 1e-3 | val 1.6489\u00b10.019 (n=4) \u0394=-0.3716 p=0.000",
+   "node": "n5"
+  },
+  {
+   "t": 211,
+   "msg": "expanding Peanut (val 1.6489\u00b10.019 (n=4), depth 2)",
+   "node": "n5"
+  },
+  {
+   "t": 275,
+   "msg": "  Waffle screened out (1.7029): Lower AdamW beta2 to 0.95",
+   "node": "n9"
+  },
+  {
+   "t": 275,
+   "msg": "  Kiwi screened out (1.7921): Double batch size to 128",
+   "node": "n11"
+  },
+  {
+   "t": 309,
+   "msg": "  Noodle promoted: Fused causal attention via SDPA | val 1.5899\u00b10.006 (n=4) \u0394=-0.0590 p=0.003",
+   "node": "n12"
+  },
+  {
+   "t": 309,
+   "msg": "  Pebble promoted: Raise learning rate to 3e-3 | val 1.5326\u00b10.009 (n=4) \u0394=-0.1162 p=0.000",
+   "node": "n10"
+  },
+  {
+   "t": 309,
+   "msg": "expanding Pebble (val 1.5326\u00b10.009 (n=4), depth 3)",
+   "node": "n10"
+  },
+  {
+   "t": 366,
+   "msg": "  Sesame screened out (1.7229): Double context length to 256",
+   "node": "n14"
+  },
+  {
+   "t": 433,
+   "msg": "  Bao promoted: Use fused scaled-dot-product attention | val 1.5111\u00b10.002 (n=4) \u0394=-0.0216 p=0.007",
+   "node": "n16"
+  },
+  {
+   "t": 433,
+   "msg": "  Truffle promoted: Anneal learning rate only late | val 1.4889\u00b10.003 (n=4) \u0394=-0.0438 p=0.000",
+   "node": "n15"
+  },
+  {
+   "t": 433,
+   "msg": "  Maple promoted: Halve batch size to 32 | val 1.5160\u00b10.003 (n=4) \u0394=-0.0167 p=0.012",
+   "node": "n13"
+  },
+  {
+   "t": 433,
+   "msg": "expanding Truffle (val 1.4889\u00b10.003 (n=4), depth 4)",
+   "node": "n15"
+  },
+  {
+   "t": 491,
+   "msg": "  Mango screened out (2.4785): Compile model with torch.compile",
+   "node": "n20"
+  },
+  {
+   "t": 557,
+   "msg": "  Olive promoted: Raise learning rate to 6e-3 | val 1.4699\u00b10.005 (n=4) \u0394=-0.0190 p=0.000",
+   "node": "n17"
+  },
+  {
+   "t": 557,
+   "msg": "  Pickle promoted: Halve batch size to 32 | val 1.4647\u00b10.005 (n=4) \u0394=-0.0242 p=0.000",
+   "node": "n18"
+  },
+  {
+   "t": 557,
+   "msg": "  Churro promoted: Switch to fused causal SDPA | val 1.4633\u00b10.002 (n=4) \u0394=-0.0255 p=0.000",
+   "node": "n19"
+  },
+  {
+   "t": 557,
+   "msg": "champion Churro (Switch to fused causal SDPA): val 1.4633\u00b10.002 (n=4) after 60 GPU runs",
+   "node": "n19"
+  }
+ ],
+ "t0": 1796511227.6528294,
+ "champion": "n19"
+}

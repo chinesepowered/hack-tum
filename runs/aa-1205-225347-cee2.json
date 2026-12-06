@@ -1,0 +1,217 @@
+{
+ "run_id": "aa-1205-225347-cee2",
+ "mode": "aa",
+ "cfg": {
+  "n": 16,
+  "budget_s": 30,
+  "alpha": 0.05,
+  "gpus": 2
+ },
+ "status": "done",
+ "gpu_runs": 16,
+ "nodes": {
+  "n0": {
+   "id": "n0",
+   "name": "Mochi",
+   "parent": null,
+   "title": "Baseline",
+   "hypothesis": "Unmodified starting point.",
+   "code": "\"\"\"Editable research surface. The agent may rewrite anything in this file.\n\nContract: train(data, vocab_size, budget_s, seed, device) -> nn.Module\n  - data: 1-D LongTensor of training tokens (char ids)\n  - the returned model maps idx (B, T) -> logits (B, T, vocab_size)\n  - the model must expose an int attribute `block_size` (max context length)\n  - training must finish within budget_s seconds of wall clock\n\"\"\"\nimport math\nimport time\n\nimport torch\nimport torch.nn as nn\nimport torch.nn.functional as F\n\nN_LAYER, N_HEAD, N_EMBD, BLOCK, BATCH, LR = 4, 4, 128, 128, 64, 3e-4\n\n\nclass Block(nn.Module):\n    def __init__(self):\n        super().__init__()\n        self.ln1 = nn.LayerNorm(N_EMBD)\n        self.attn = nn.MultiheadAttention(N_EMBD, N_HEAD, batch_first=True)\n        self.ln2 = nn.LayerNorm(N_EMBD)\n        self.mlp = nn.Sequential(nn.Linear(N_EMBD, 4 * N_EMBD), nn.GELU(), nn.Linear(4 * N_EMBD, N_EMBD))\n\n    def forward(self, x, mask):\n        h = self.ln1(x)\n        x = x + self.attn(h, h, h, attn_mask=mask, need_weights=False)[0]\n        return x + self.mlp(self.ln2(x))\n\n\nclass GPT(nn.Module):\n    def __init__(self, vocab_size):\n        super().__init__()\n        self.block_size = BLOCK\n        self.tok = nn.Embedding(vocab_size, N_EMBD)\n        self.pos = nn.Embedding(BLOCK, N_EMBD)\n        self.blocks = nn.ModuleList([Block() for _ in range(N_LAYER)])\n        self.ln = nn.LayerNorm(N_EMBD)\n        self.head = nn.Linear(N_EMBD, vocab_size)\n\n    def forward(self, idx):\n        T = idx.shape[1]\n        x = self.tok(idx) + self.pos(torch.arange(T, device=idx.device))\n        mask = torch.triu(torch.ones(T, T, dtype=torch.bool, device=idx.device), 1)\n        for b in self.blocks:\n            x = b(x, mask)\n        return self.head(self.ln(x))\n\n\ndef train(data, vocab_size, budget_s, seed, device):\n    t0 = time.time()\n    torch.manual_seed(seed)\n    model = GPT(vocab_size).to(device)\n    opt = torch.optim.AdamW(model.parameters(), lr=LR)\n    data = data.to(device)\n    while time.time() - t0 < budget_s - 1.0:\n        ix = torch.randint(len(data) - BLOCK - 1, (BATCH,), device=device)\n        x = torch.stack([data[i : i + BLOCK] for i in ix])\n        y = torch.stack([data[i + 1 : i + BLOCK + 1] for i in ix])\n        loss = F.cross_entropy(model(x).flatten(0, 1), y.flatten())\n        opt.zero_grad(set_to_none=True)\n        loss.backward()\n        opt.step()\n    return model\n",
+   "snapshot": "im-01M946KS347SV3DNST1S9YB1EZ",
+   "runs": [
+    {
+     "seed": 0,
+     "ok": true,
+     "train_s": 29.02,
+     "val": 2.097268444299698,
+     "test": 2.1089738428592684,
+     "params": 826433,
+     "device": "cuda"
+    },
+    {
+     "seed": 1,
+     "ok": true,
+     "train_s": 29.0,
+     "val": 2.151480084657669,
+     "test": 2.1514574348926545,
+     "params": 826433,
+     "device": "cuda"
+    },
+    {
+     "seed": 2,
+     "ok": true,
+     "train_s": 29.03,
+     "val": 2.087976783514023,
+     "test": 2.0960195422172547,
+     "params": 826433,
+     "device": "cuda"
+    },
+    {
+     "seed": 3,
+     "ok": true,
+     "train_s": 29.01,
+     "val": 2.175304263830185,
+     "test": 2.1733140528202055,
+     "params": 826433,
+     "device": "cuda"
+    },
+    {
+     "seed": 4,
+     "ok": true,
+     "train_s": 29.0,
+     "val": 2.114092171192169,
+     "test": 2.1274720072746276,
+     "params": 826433,
+     "device": "cuda"
+    },
+    {
+     "seed": 5,
+     "ok": true,
+     "train_s": 29.03,
+     "val": 2.178901571035385,
+     "test": 2.1831039667129515,
+     "params": 826433,
+     "device": "cuda"
+    },
+    {
+     "seed": 6,
+     "ok": true,
+     "train_s": 29.02,
+     "val": 2.1282855749130247,
+     "test": 2.1346323251724244,
+     "params": 826433,
+     "device": "cuda"
+    },
+    {
+     "seed": 7,
+     "ok": true,
+     "train_s": 29.02,
+     "val": 2.1361000537872314,
+     "test": 2.1439763605594635,
+     "params": 826433,
+     "device": "cuda"
+    },
+    {
+     "seed": 8,
+     "ok": true,
+     "train_s": 29.03,
+     "val": 2.1063216626644135,
+     "test": 2.122962385416031,
+     "params": 826433,
+     "device": "cuda"
+    },
+    {
+     "seed": 9,
+     "ok": true,
+     "train_s": 29.01,
+     "val": 2.192206656932831,
+     "test": 2.179776829481125,
+     "params": 826433,
+     "device": "cuda"
+    },
+    {
+     "seed": 10,
+     "ok": true,
+     "train_s": 29.0,
+     "val": 2.098708313703537,
+     "test": 2.1048091650009155,
+     "params": 826433,
+     "device": "cuda"
+    },
+    {
+     "seed": 11,
+     "ok": true,
+     "train_s": 29.03,
+     "val": 2.1816076159477236,
+     "test": 2.175545060634613,
+     "params": 826433,
+     "device": "cuda"
+    },
+    {
+     "seed": 12,
+     "ok": true,
+     "train_s": 29.02,
+     "val": 2.0851987838745116,
+     "test": 2.098865991830826,
+     "params": 826433,
+     "device": "cuda"
+    },
+    {
+     "seed": 13,
+     "ok": true,
+     "train_s": 29.0,
+     "val": 2.176049154996872,
+     "test": 2.1729376375675202,
+     "params": 826433,
+     "device": "cuda"
+    },
+    {
+     "seed": 14,
+     "ok": true,
+     "train_s": 29.02,
+     "val": 2.108481192588806,
+     "test": 2.1261744439601897,
+     "params": 826433,
+     "device": "cuda"
+    },
+    {
+     "seed": 15,
+     "ok": true,
+     "train_s": 29.01,
+     "val": 2.1761455297470094,
+     "test": 2.1705217182636263,
+     "params": 826433,
+     "device": "cuda"
+    }
+   ],
+   "status": "promoted",
+   "fails": 0,
+   "depth": 0,
+   "gate": null,
+   "val_mean": 2.137132991105318,
+   "val_sd": 0.03830984687565653
+  }
+ },
+ "events": [
+  {
+   "t": 4,
+   "msg": "2 GPU workers ready",
+   "node": null
+  },
+  {
+   "t": 281,
+   "msg": "root Mochi: val 2.1371\u00b10.038 (n=16)",
+   "node": "n0"
+  },
+  {
+   "t": 283,
+   "msg": "A/A over 16 seeds: sd=0.0383 range=0.1070 | false accepts: greedy 50%, gated 4.6%",
+   "node": null
+  }
+ ],
+ "t0": 1796511227.689516,
+ "aa": {
+  "vals": [
+   2.097268444299698,
+   2.151480084657669,
+   2.087976783514023,
+   2.175304263830185,
+   2.114092171192169,
+   2.178901571035385,
+   2.1282855749130247,
+   2.1361000537872314,
+   2.1063216626644135,
+   2.192206656932831,
+   2.098708313703537,
+   2.1816076159477236,
+   2.0851987838745116,
+   2.176049154996872,
+   2.108481192588806,
+   2.1761455297470094
+  ],
+  "sd": 0.03830984687565653,
+  "range": 0.10700787305831927,
+  "greedy_false_accept": 0.5,
+  "gate_false_accept": 0.046
+ }
+}
