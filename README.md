@@ -4,7 +4,7 @@
 
 **Capy Lab is a statistically rigorous experiment engine on Modal that proves its improvements instead of just finding them.** An LLM (GLM 5.4 on Modal Model APIs) proposes changes to a training script, and every experiment becomes a capybara: a Modal Sandbox directory snapshot that can be forked, trained in parallel on a warm pool of network-blocked GPU sandboxes, and rolled back for free. A pup only leads the herd if it beats its parent in a statistical significance test, and snapshotting live mid-training checkpoints (`checkpoint.pt` + AdamW state) lets the agent fork counterfactual second-half training regimes from identical weights. Across 9 full searches on both language modeling and real blood-brain barrier drug screening (MoleculeNet BBBP), **65 of 65 Capy Lab edits replicated on fresh seeds (100%), against 40 of 86 (47%) for the usual keep-if-better loop.**
 
-**[Demo video (2m 59s)](https://www.youtube.com/watch?v=R3sxxctARLQ)** · **[Live dashboard](https://clai74--capy-lab-dashboard-web.us-east.modal.run/?run=tree-1205-225347-a3c3)** (press **Replay** to watch the herd grow, **Samples** to read Mochi vs Champion Shakespeare) · **[Pitch deck](docs/capy-lab-pitch-deck.pdf)** · built entirely on **Modal**
+**[Demo video (2m 59s)](https://www.youtube.com/watch?v=R3sxxctARLQ)** · **[Live dashboard](https://clai74--capy-lab-dashboard-web.us-east.modal.run/?run=tree-1205-225347-a3c3)** (press **Replay** to watch the herd grow, **Samples** to read Mochi vs Champion Shakespeare) · **[Pitch deck](docs/capy-lab-pitch-deck.pdf)** · **[Judge FAQ](faq.md)** · built entirely on **Modal**
 
 ## The problem
 
