@@ -1,0 +1,449 @@
+{
+ "run_id": "midtrain-1206-034229-edf8",
+ "mode": "midtrain",
+ "cfg": {
+  "budget_pre": 15.0,
+  "budget_post": 15.0,
+  "n_aa": 12,
+  "n_seeds": 4,
+  "alpha": 0.05,
+  "gpus": 5
+ },
+ "status": "done",
+ "gpu_runs": 29,
+ "nodes": {
+  "n0": {
+   "id": "n0",
+   "name": "Mochi",
+   "parent": null,
+   "title": "Half-trained checkpoint",
+   "hypothesis": "15s pretrain (531 steps, 9747 KB checkpoint.pt + AdamW state).",
+   "code": "{\n  \"phase\": \"pretrain\",\n  \"steps\": 531,\n  \"ckpt_bytes\": 9981910,\n  \"pretrain_val\": 1.8762\n}",
+   "snapshot": "im-01M94Q6ZQG8ADQ6C1YPCNNEM3R",
+   "runs": [
+    {
+     "seed": 0,
+     "phase": "resume",
+     "ok": true,
+     "steps": 1031,
+     "train_s": 14.52,
+     "val": 1.6338392555713654,
+     "test": 1.811161383986473
+    },
+    {
+     "seed": 1,
+     "phase": "resume",
+     "ok": true,
+     "steps": 1038,
+     "train_s": 14.52,
+     "val": 1.6326220273971557,
+     "test": 1.8196602493524552
+    },
+    {
+     "seed": 2,
+     "phase": "resume",
+     "ok": true,
+     "steps": 1018,
+     "train_s": 14.51,
+     "val": 1.6264320999383926,
+     "test": 1.8270715355873108
+    },
+    {
+     "seed": 3,
+     "phase": "resume",
+     "ok": true,
+     "steps": 1033,
+     "train_s": 14.53,
+     "val": 1.6224249124526977,
+     "test": 1.8060432076454163
+    },
+    {
+     "seed": 4,
+     "phase": "resume",
+     "ok": true,
+     "steps": 1038,
+     "train_s": 14.51,
+     "val": 1.6301135390996933,
+     "test": 1.813438731431961
+    },
+    {
+     "seed": 5,
+     "phase": "resume",
+     "ok": true,
+     "steps": 1039,
+     "train_s": 14.52,
+     "val": 1.6387928783893586,
+     "test": 1.8164793580770493
+    },
+    {
+     "seed": 6,
+     "phase": "resume",
+     "ok": true,
+     "steps": 1039,
+     "train_s": 14.51,
+     "val": 1.6176260352134704,
+     "test": 1.8119489282369614
+    },
+    {
+     "seed": 7,
+     "phase": "resume",
+     "ok": true,
+     "steps": 1037,
+     "train_s": 14.5,
+     "val": 1.630951628088951,
+     "test": 1.8156305760145188
+    },
+    {
+     "seed": 8,
+     "phase": "resume",
+     "ok": true,
+     "steps": 1029,
+     "train_s": 14.5,
+     "val": 1.6299468725919724,
+     "test": 1.8222504913806916
+    },
+    {
+     "seed": 9,
+     "phase": "resume",
+     "ok": true,
+     "steps": 1041,
+     "train_s": 14.52,
+     "val": 1.6299490928649902,
+     "test": 1.8089657038450242
+    },
+    {
+     "seed": 10,
+     "phase": "resume",
+     "ok": true,
+     "steps": 1036,
+     "train_s": 14.5,
+     "val": 1.6220550924539565,
+     "test": 1.8095332890748979
+    },
+    {
+     "seed": 11,
+     "phase": "resume",
+     "ok": true,
+     "steps": 1037,
+     "train_s": 14.53,
+     "val": 1.626381552219391,
+     "test": 1.813685154914856
+    }
+   ],
+   "status": "promoted",
+   "fails": 0,
+   "depth": 0,
+   "gate": null,
+   "val_mean": 1.6284279155234496,
+   "val_sd": 0.005796846433935161
+  },
+  "n1": {
+   "id": "n1",
+   "name": "Biscuit",
+   "parent": "n0",
+   "title": "Cosine anneal to floor",
+   "hypothesis": "Decaying the lr to 10% of peak reduces late-run gradient noise so weights settle into a sharper minimum, capturing the classic annealing bonus at no cost to early progress.",
+   "code": "{\n  \"lr\": 0.001,\n  \"schedule\": \"cosine\",\n  \"lr_min_mult\": 0.1,\n  \"batch_size\": 64,\n  \"weight_decay\": 0.01,\n  \"dropout\": 0.0,\n  \"grad_clip\": 0.0,\n  \"reset_opt\": false\n}",
+   "snapshot": "im-01M94Q99A9KGYV69JE78BZGKS9",
+   "runs": [
+    {
+     "seed": 100,
+     "phase": "resume",
+     "ok": true,
+     "steps": 1031,
+     "train_s": 14.52,
+     "val": 1.6583570212125778,
+     "test": 1.8186650693416595
+    },
+    {
+     "seed": 101,
+     "phase": "resume",
+     "ok": true,
+     "steps": 1039,
+     "train_s": 14.52,
+     "val": 1.653050109744072,
+     "test": 1.8134790927171707
+    },
+    {
+     "seed": 102,
+     "phase": "resume",
+     "ok": true,
+     "steps": 1044,
+     "train_s": 14.52,
+     "val": 1.6554283291101455,
+     "test": 1.8130369693040849
+    },
+    {
+     "seed": 103,
+     "phase": "resume",
+     "ok": true,
+     "steps": 1039,
+     "train_s": 14.5,
+     "val": 1.6572295993566513,
+     "test": 1.813058739900589
+    }
+   ],
+   "status": "rejected",
+   "fails": 0,
+   "depth": 1,
+   "gate": {
+    "p": 0.9996637516461772,
+    "t": 9.309352941185374,
+    "delta": 0.02718669101595883,
+    "promote": false
+   },
+   "val_mean": 1.6560162648558616,
+   "val_sd": 0.002316251678941666,
+   "test_mean": 1.814559967815876
+  },
+  "n2": {
+   "id": "n2",
+   "name": "Yuzu",
+   "parent": "n0",
+   "title": "Hotter peak, clipped cosine",
+   "hypothesis": "The model is still deep in the underfit regime, so a 2x peak lr buys faster early progress while gradient clipping and a deep anneal to 5% keep the tail stable and sharp.",
+   "code": "{\n  \"lr\": 0.002,\n  \"schedule\": \"cosine\",\n  \"lr_min_mult\": 0.05,\n  \"batch_size\": 64,\n  \"weight_decay\": 0.01,\n  \"dropout\": 0.0,\n  \"grad_clip\": 1.0,\n  \"reset_opt\": false\n}",
+   "snapshot": "im-01M94Q9DNBXRRQ4J92G7X5P4EW",
+   "runs": [
+    {
+     "seed": 100,
+     "phase": "resume",
+     "ok": true,
+     "steps": 1034,
+     "train_s": 14.52,
+     "val": 1.5943301051855088,
+     "test": 1.7821924656629562
+    },
+    {
+     "seed": 101,
+     "phase": "resume",
+     "ok": true,
+     "steps": 1036,
+     "train_s": 14.51,
+     "val": 1.5922466039657592,
+     "test": 1.7800028890371322
+    },
+    {
+     "seed": 102,
+     "phase": "resume",
+     "ok": true,
+     "steps": 1030,
+     "train_s": 14.51,
+     "val": 1.59610113799572,
+     "test": 1.7802988499403
+    },
+    {
+     "seed": 103,
+     "phase": "resume",
+     "ok": true,
+     "steps": 1031,
+     "train_s": 14.51,
+     "val": 1.5986685037612915,
+     "test": 1.7765546798706056
+    }
+   ],
+   "status": "promoted",
+   "fails": 0,
+   "depth": 1,
+   "gate": {
+    "p": 0.0001016858033991899,
+    "t": -11.138862611231684,
+    "delta": -0.03349298611283302,
+    "promote": true
+   },
+   "val_mean": 1.5953365877270698,
+   "val_sd": 0.0027231849199070286,
+   "test_mean": 1.7797622211277484
+  },
+  "n3": {
+   "id": "n3",
+   "name": "Pumpkin",
+   "parent": "n0",
+   "title": "Small batch, double steps",
+   "hypothesis": "Halving the batch size roughly doubles optimizer steps within the fixed 15s budget, and resetting Adam's moments lets the second-moment estimates adapt to the noisier small-batch gradient scale instead of being damped by stale statistics.",
+   "code": "{\n  \"lr\": 0.001,\n  \"schedule\": \"cosine\",\n  \"lr_min_mult\": 0.1,\n  \"batch_size\": 32,\n  \"weight_decay\": 0.01,\n  \"dropout\": 0.0,\n  \"grad_clip\": 1.0,\n  \"reset_opt\": true\n}",
+   "snapshot": "im-01M94Q9F50H5BKA1A5ZDHYSPXC",
+   "runs": [
+    {
+     "seed": 100,
+     "phase": "resume",
+     "ok": true,
+     "steps": 1538,
+     "train_s": 14.51,
+     "val": 1.6244738280773163,
+     "test": 1.8023000240325928
+    },
+    {
+     "seed": 101,
+     "phase": "resume",
+     "ok": true,
+     "steps": 1546,
+     "train_s": 14.5,
+     "val": 1.6203186929225921,
+     "test": 1.7970094710588456
+    },
+    {
+     "seed": 102,
+     "phase": "resume",
+     "ok": true,
+     "steps": 1548,
+     "train_s": 14.5,
+     "val": 1.6272043287754059,
+     "test": 1.8006673961877824
+    },
+    {
+     "seed": 103,
+     "phase": "resume",
+     "ok": true,
+     "steps": 1537,
+     "train_s": 14.51,
+     "val": 1.628062754869461,
+     "test": 1.8038997203111649
+    }
+   ],
+   "status": "rejected",
+   "fails": 0,
+   "depth": 1,
+   "gate": {
+    "p": 0.142443105495329,
+    "t": -1.1930695459747405,
+    "delta": -0.0038146726787089413,
+    "promote": false
+   },
+   "val_mean": 1.6250149011611938,
+   "val_sd": 0.0034847351600602247,
+   "test_mean": 1.8009691528975964
+  },
+  "n4": {
+   "id": "n4",
+   "name": "Tofu",
+   "parent": "n0",
+   "title": "Boosted late-anneal finish",
+   "hypothesis": "Holding a mildly boosted lr for most of the continuation preserves fast underfit-regime progress, then a rapid late anneal seizes the sharp-minimum bonus without wasting mid-run steps on premature decay.",
+   "code": "{\n  \"lr\": 0.0015,\n  \"schedule\": \"late_anneal\",\n  \"lr_min_mult\": 0.05,\n  \"batch_size\": 64,\n  \"weight_decay\": 0.01,\n  \"dropout\": 0.0,\n  \"grad_clip\": 1.0,\n  \"reset_opt\": false\n}",
+   "snapshot": "im-01M94Q9GQQ6Y7GTZFEBZXRKNVP",
+   "runs": [
+    {
+     "seed": 100,
+     "phase": "resume",
+     "ok": true,
+     "steps": 1031,
+     "train_s": 14.51,
+     "val": 1.57704499065876,
+     "test": 1.7747578144073486
+    },
+    {
+     "seed": 101,
+     "phase": "resume",
+     "ok": true,
+     "steps": 1034,
+     "train_s": 14.52,
+     "val": 1.5741167455911635,
+     "test": 1.7678158819675445
+    },
+    {
+     "seed": 102,
+     "phase": "resume",
+     "ok": true,
+     "steps": 1031,
+     "train_s": 14.52,
+     "val": 1.576232236623764,
+     "test": 1.7686910718679427
+    },
+    {
+     "seed": 103,
+     "phase": "resume",
+     "ok": true,
+     "steps": 1038,
+     "train_s": 14.52,
+     "val": 1.5800414472818374,
+     "test": 1.7691350311040879
+    }
+   ],
+   "status": "promoted",
+   "fails": 0,
+   "depth": 1,
+   "gate": {
+    "p": 2.1127360801428796e-05,
+    "t": -17.626264130027185,
+    "delta": -0.051970718801021665,
+    "promote": true
+   },
+   "val_mean": 1.5768588550388811,
+   "val_sd": 0.0024546116268050026,
+   "test_mean": 1.770099949836731
+  }
+ },
+ "events": [
+  {
+   "t": 60,
+   "msg": "5 GPU workers ready (network-blocked)",
+   "node": null
+  },
+  {
+   "t": 87,
+   "msg": "snapshotted live checkpoint im-01M94Q6ZQ (9747 KB, 531 steps, val 1.8762)",
+   "node": "n0"
+  },
+  {
+   "t": 151,
+   "msg": "mid-training A/A (12 seeds from same checkpoint): val 1.6284\u00b10.006 (n=12), sd=0.0058, range=0.0212 | false accepts: greedy 50%, gated 4.3%",
+   "node": "n0"
+  },
+  {
+   "t": 169,
+   "msg": "forked 4 counterfactual second-half regimes from checkpoint snapshot",
+   "node": "n0"
+  },
+  {
+   "t": 249,
+   "msg": "  Biscuit rejected: Cosine anneal to floor | val 1.6560\u00b10.002 (n=4) \u0394=+0.0272 p=1.000",
+   "node": "n1"
+  },
+  {
+   "t": 249,
+   "msg": "  Yuzu promoted: Hotter peak, clipped cosine | val 1.5953\u00b10.003 (n=4) \u0394=-0.0335 p=0.000",
+   "node": "n2"
+  },
+  {
+   "t": 249,
+   "msg": "  Pumpkin rejected: Small batch, double steps | val 1.6250\u00b10.003 (n=4) \u0394=-0.0038 p=0.142",
+   "node": "n3"
+  },
+  {
+   "t": 249,
+   "msg": "  Tofu promoted: Boosted late-anneal finish | val 1.5769\u00b10.002 (n=4) \u0394=-0.0520 p=0.000",
+   "node": "n4"
+  },
+  {
+   "t": 249,
+   "msg": "champion Tofu (Boosted late-anneal finish): val 1.5769\u00b10.002 (n=4) after 29 GPU runs",
+   "node": "n4"
+  }
+ ],
+ "t0": 1796528549.776963,
+ "midtrain_aa": {
+  "pretrain_val": 1.8762492418289185,
+  "pretrain_steps": 531,
+  "ckpt_bytes": 9981910,
+  "vals": [
+   1.6338392555713654,
+   1.6326220273971557,
+   1.6264320999383926,
+   1.6224249124526977,
+   1.6301135390996933,
+   1.6387928783893586,
+   1.6176260352134704,
+   1.630951628088951,
+   1.6299468725919724,
+   1.6299490928649902,
+   1.6220550924539565,
+   1.626381552219391
+  ],
+  "sd": 0.005796846433935161,
+  "range": 0.02116684317588824,
+  "greedy_false_accept": 0.5,
+  "gate_false_accept": 0.0435
+ },
+ "champion": "n4"
+}

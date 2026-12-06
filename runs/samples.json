@@ -1,0 +1,19 @@
+{
+  "source_run": "tree-1205-232314-f0b0",
+  "prompt": "ROMEO:\n",
+  "seed": 100,
+  "baseline": {
+    "name": "Mochi",
+    "title": "Baseline",
+    "val": 2.114612030982971,
+    "test": 2.123447668552399,
+    "text": "ROMEO:\nI cundeath batish the theare dist no he but cong\nAnd the com willelle will sold speoreselt.\n\nCOMINGLICERS:\nKe with fold conce your thy brothangeand wourd hath promermecht;\n\nHECERNNord T:\nHis wurored and pand pome, wours thee? word mest;\n\nNome herd that well Bevent--for ith he mus"
+  },
+  "champion": {
+    "name": "Taro",
+    "title": "Muon-style orthogonalized momentum updates",
+    "val": 1.4509774655103684,
+    "test": 1.700288686156273,
+    "text": "ROMEO:\nWhat are not this second a month\nDid the precious here mock--wilt lay with call speak!\n\nBENVOLIO:\nGo, if it is it die: then, England, I'll have an end\nThat thou counterpress shall pluck with wundering,\nAnd make the garland ever of men's else,\nWhich I have a sovere-true is death,\n"
+  }
+}

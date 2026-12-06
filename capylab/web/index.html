@@ -29,6 +29,11 @@
   #log { padding:10px 16px; overflow:auto; flex:1 1 45%; font-size:12px; color:var(--mut) } #log div { padding:1px 0 } #log b { color:var(--ink) }
   .legend { position:sticky; left:12px; top:10px; display:inline-flex; gap:12px; background:#fffaf0cc; border:2px solid var(--line); border-radius:12px; padding:4px 12px; margin:10px }
   .dot { display:inline-block; width:10px; height:10px; border-radius:50%; margin-right:4px }
+  #modal { display:none; position:fixed; inset:0; background:#3b2a1e88; z-index:20; align-items:center; justify-content:center; padding:24px }
+  #modal.open { display:flex }
+  .mbox { background:var(--card); border:2px solid var(--line); border-radius:16px; max-width:900px; width:100%; padding:20px 24px; box-shadow:0 14px 40px #3b2a1e44 }
+  .sgrid { display:grid; grid-template-columns:1fr 1fr; gap:16px; margin-top:12px }
+  .sgrid pre { max-height:340px; white-space:pre-wrap; font-size:12px; line-height:1.45 }
 </style>
 </head>
 <body>
@@ -37,8 +42,10 @@
   <div><h1>Capy Lab</h1><small>every capybara is a sandbox snapshot · pups fork from their parent · only significant ones lead the herd</small></div>
   <select id="runs"></select>
   <button id="replay">&#9654; Replay</button>
+  <button id="samplesBtn" style="background:var(--capy)">Samples</button>
   <div class="stats" id="stats"></div>
 </header>
+<div id="modal"><div class="mbox"><div style="display:flex;justify-content:space-between;align-items:center"><h2 style="margin:0">Shakespeare samples: Baseline vs Champion</h2><button id="closeModal" style="background:var(--mut)">Close</button></div><div id="samplesBody">Loading…</div></div></div>
 <main>
   <div id="pond">
     <div class="legend">
@@ -147,7 +154,23 @@ function draw() {
     <table><tr><th>seed-to-seed sd</th><td>${run.aa.sd.toFixed(4)}</td></tr><tr><th>best-to-worst range</th><td>${run.aa.range.toFixed(4)}</td></tr>
     <tr><th>null edits accepted by keep-if-better (1 seed)</th><td>${(100 * run.aa.greedy_false_accept).toFixed(0)}%</td></tr>
     <tr><th>null edits accepted by the Welch gate (4 seeds)</th><td>${(100 * run.aa.gate_false_accept).toFixed(1)}%</td></tr></table>`;
-  else if (run.final && !sel) document.getElementById('detail').innerHTML = `<h2>Hidden test, fresh seeds</h2><table><tr><th>arm</th><th>claimed val</th><th>test mean ± sd</th></tr>` +
+  else if (run.midtrain_aa && !sel) {
+    const m = run.midtrain_aa;
+    document.getElementById('detail').innerHTML = `<h2>Mid-training checkpoint snapshot</h2>
+      <p>Snapshotted <b>${Math.round(m.ckpt_bytes / 1024)} KB</b> live <code>checkpoint.pt</code> (weights + AdamW state after ${m.pretrain_steps} steps, val ${m.pretrain_val.toFixed(4)}).</p>
+      <table><tr><th>from-scratch A/A sd</th><td>0.0383</td></tr>
+      <tr><th>mid-training snapshot sd (n=${m.vals.length})</th><td><b>${m.sd.toFixed(4)} (6.6× lower)</b></td></tr>
+      <tr><th>greedy false accept</th><td>${(100 * m.greedy_false_accept).toFixed(0)}%</td></tr>
+      <tr><th>Welch gate false accept</th><td>${(100 * m.gate_false_accept).toFixed(1)}%</td></tr></table>
+      <p>Click any pup on the left to inspect the 4 GLM 5.4 second-half regimes forked from this exact checkpoint.</p>`;
+  } else if (run.ablation && !sel) {
+    const ab = run.ablation;
+    const rows = ab.rows.slice().sort((a, b) => (b.val_hurt ?? -9) - (a.val_hurt ?? -9)).map(r =>
+      `<tr><td style="text-align:left">${esc(r.title)}</td><td>${r.crashed ? 'fail' : (r.val_hurt >= 0 ? '+' : '') + r.val_hurt.toFixed(4)}</td><td>${r.crashed ? '' : (r.test_hurt >= 0 ? '+' : '') + r.test_hurt.toFixed(4)}</td><td>${r.crashed ? '' : r.p < 0.001 ? '&lt;0.001' : r.p.toFixed(3)}</td></tr>`).join('');
+    document.getElementById('detail').innerHTML = `<h2>Causal ablation · ${esc(ab.champion)}</h2>
+      <p>Knocking out each accepted edit from champion (val ${ab.champion_val.toFixed(4)}, test ${ab.champion_test.toFixed(4)}) on 4 fresh seeds. Positive Δ = removing it hurts.</p>
+      <table><tr><th style="text-align:left">removed edit</th><th>Δval</th><th>Δtest</th><th>p</th></tr>${rows}</table>`;
+  } else if (run.final && !sel) document.getElementById('detail').innerHTML = `<h2>Hidden test, fresh seeds</h2><table><tr><th>arm</th><th>claimed val</th><th>test mean ± sd</th></tr>` +
     Object.entries(run.final).map(([k, v]) => `<tr><td>${esc(k)}</td><td>${v.claimed_val.toFixed(4)}</td><td>${v.test_mean.toFixed(4)} ± ${v.test_sd.toFixed(4)}</td></tr>`).join('') + '</table>';
   else detail(N[sel] || champ);
   document.getElementById('log').innerHTML = run.events.slice().reverse().map(e => `<div><b>${e.t}s</b> ${esc(e.msg)}</div>`).join('');
@@ -165,6 +188,18 @@ function detail(n) {
 async function tick() {
   try { if (!cur) await loadRuns(); if (cur && rp < 0) { run = full = await (await fetch('api/run/' + cur)).json(); draw(); } } catch (e) { console.log(e); }
 }
+document.getElementById('samplesBtn').onclick = async () => {
+  document.getElementById('modal').classList.add('open');
+  try {
+    const s = await (await fetch('api/samples')).json();
+    if (!s.baseline) { document.getElementById('samplesBody').innerHTML = '<p>No samples yet.</p>'; return; }
+    document.getElementById('samplesBody').innerHTML = `<p style="color:var(--mut);margin:6px 0">Same 30s T4 training budget, same prompt (<code>${esc(s.prompt.trim())}</code>), same sampling seed.</p><div class="sgrid">
+      <div><b>Baseline (${esc(s.baseline.name)})</b> · val ${s.baseline.val.toFixed(3)}, test ${s.baseline.test.toFixed(3)}<pre>${esc(s.baseline.text)}</pre></div>
+      <div><b>Champion (${esc(s.champion.name)})</b> · val ${s.champion.val.toFixed(3)}, test ${s.champion.test.toFixed(3)}<pre>${esc(s.champion.text)}</pre></div></div>`;
+  } catch (e) { document.getElementById('samplesBody').innerHTML = '<p>Could not load samples.</p>'; }
+};
+document.getElementById('closeModal').onclick = () => document.getElementById('modal').classList.remove('open');
+document.getElementById('modal').onclick = e => { if (e.target.id === 'modal') e.target.classList.remove('open'); };
 loadRuns().then(tick).then(() => { if (new URLSearchParams(location.search).has('replay')) replay(); }); setInterval(tick, 3000); setInterval(loadRuns, 15000);
 </script>
 </body>

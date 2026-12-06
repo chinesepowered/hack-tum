@@ -82,3 +82,72 @@ Answer with the complete new train.py in a single ```python block."""
         if blocks:
             return max(blocks, key=len)
     raise RuntimeError("no code block in LLM answer")
+
+
+def ablate(champion_code, edit_title, edit_hypothesis, parent_code, edit_code):
+    """Revert a single accepted edit from champion_code while preserving all other edits."""
+    prompt = f"""{CONTRACT}
+
+You are performing a causal ablation on a final champion train.py.
+Below is the champion train.py:
+```python
+{champion_code}
+```
+
+Earlier in the lineage, this single edit was introduced:
+Title: {edit_title}
+Hypothesis: {edit_hypothesis}
+
+Before that edit:
+```python
+{parent_code}
+```
+
+After that edit:
+```python
+{edit_code}
+```
+
+Produce a modified version of the CHAMPION train.py that reverts ONLY "{edit_title}" back to its pre-edit behavior, while keeping EVERY OTHER improvement in the champion train.py intact.
+Answer with the complete ablated train.py in a single ```python block."""
+    for _ in range(2):
+        blocks = re.findall(r"```python\n(.*?)```", chat(prompt, temperature=0.2), re.S)
+        if blocks:
+            return max(blocks, key=len)
+    raise RuntimeError("no code block in LLM ablation answer")
+
+
+def propose_regimes(pretrain_val, pretrain_steps, k=4):
+    """Propose k second-half training regimes to fork from a half-trained checkpoint snapshot."""
+    prompt = f"""A 0.8M-param char-level GPT on tiny Shakespeare has just trained for 15 seconds ({pretrain_steps} steps) with AdamW (lr=1e-3, constant schedule, batch_size=64, weight_decay=0.01, dropout=0.0, grad_clip=0.0), reaching val loss {pretrain_val:.4f}.
+We snapshotted the live weights and optimizer state in a Modal Sandbox and will fork {k} counterfactual second-half continuations (15s each) from this exact checkpoint.
+
+Available regime keys (all optional, defaults shown):
+- "lr": float (default 0.001, range 0.0002 to 0.005)
+- "schedule": one of "constant", "cosine", "linear", "late_anneal"
+- "lr_min_mult": float (default 0.1, range 0.0 to 1.0)
+- "batch_size": int (32, 64, or 128)
+- "weight_decay": float (0.0 to 0.1)
+- "dropout": float (0.0 to 0.2)
+- "grad_clip": float (0.0 or 1.0)
+- "reset_opt": bool (false keeps AdamW moments from snapshot, true resets them)
+
+Propose {k} DIFFERENT second-half training regimes designed to beat continuing with constant lr=1e-3.
+Answer with ONLY a JSON list of {k} objects with keys "title" (max 6 words), "hypothesis" (one sentence), and "regime" (object with keys from the list above)."""
+    for attempt in range(3):
+        try:
+            ideas = json.loads(re.search(r"\[.*\]", chat(prompt, 8000 * (attempt + 1)), re.S).group(0))
+            out = []
+            for i in ideas[:k]:
+                out.append({
+                    "title": str(i["title"])[:60],
+                    "hypothesis": str(i["hypothesis"])[:400],
+                    "regime": dict(i["regime"]),
+                })
+            if len(out) == k:
+                return out
+        except (AttributeError, KeyError, TypeError, ValueError):
+            if attempt == 2:
+                raise
+    raise RuntimeError("could not parse regimes")
+

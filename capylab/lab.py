@@ -88,16 +88,17 @@ class Lab:
 
     # ---- Modal primitives --------------------------------------------
     def start_workers(self, n):
-        """Warm pool of long-lived GPU sandboxes. Experiments are mounted into them, so the
+        """Warm pool of long-lived GPU sandboxes (network-blocked). Experiments are mounted into them, so the
         workspace never holds more than n GPUs no matter how many branches are alive."""
         def one(_):
-            sb = modal.Sandbox.create(app=self.app, image=base_image, gpu=GPU, timeout=3 * 3600, workdir="/")
+            sb = modal.Sandbox.create(app=self.app, image=base_image, gpu=GPU, timeout=3 * 3600,
+                                      workdir="/", block_network=True)
             sb.set_tags({"run": RUN_TAG})
             sb.exec("nvidia-smi", "-L").wait()
             return sb
         for sb in self.pool.map(one, range(n)):
             self.workers.put(sb)
-        self.log(f"{n} GPU workers ready")
+        self.log(f"{n} GPU workers ready (network-blocked)")
 
     def stop_workers(self):
         while not self.workers.empty():
@@ -105,7 +106,7 @@ class Lab:
 
     def fork(self, parent_snapshot, files):
         """Branch: mount the parent's /lab snapshot on a throwaway CPU sandbox, edit, snapshot again."""
-        sb = modal.Sandbox.create(app=self.app, image=base_image, timeout=300, workdir="/")
+        sb = modal.Sandbox.create(app=self.app, image=base_image, timeout=300, workdir="/", block_network=True)
         try:
             if parent_snapshot:
                 sb.mount_image("/lab", modal.Image.from_id(parent_snapshot))
@@ -254,6 +255,335 @@ def run_tree(budget, k, n_seeds, alpha, budget_s, gpus):
     finish(lab)
 
 
+def run_adaptive(budget, k, n_seeds, alpha, budget_s, gpus):
+    """Branching tree search with sequential adaptive seeds (alpha-spending + futility stopping).
+    Obvious wins promote in 2 seeds (p < 0.01); clear non-improvements stop early; only close
+    calls spend all n_seeds. Saves GPU runs to explore deeper in the same compute budget."""
+    lab = Lab("adaptive", {"budget": budget, "k": k, "n_seeds": n_seeds, "alpha": alpha,
+                           "alpha_early": 0.01, "budget_s": budget_s, "gpus": gpus})
+    seeds = list(range(n_seeds))
+    lab.make_root(seeds)
+    nodes = lab.state["nodes"]
+    while lab.state["gpu_runs"] + k <= budget:
+        open_ = [n for n in nodes.values() if n["status"] == "promoted" and n["fails"] < 2]
+        if not open_:
+            break
+        parent = min(open_, key=lambda n: n["val_mean"])
+        lab.log(f"expanding {parent['name']} (val {fmt(parent)}, depth {parent['depth']})", parent["id"])
+        kids = lab.hatch(parent, k)
+        pvals = [r["val"] for r in parent["runs"] if r.get("ok")]
+
+        # Stage 1 (screen): 1 seed each
+        list(lab.pool.map(lambda c: lab.evaluate(c, seeds[:1]), kids))
+        active = []
+        for c in kids:
+            if c["val_mean"] is None:
+                c["status"] = "crashed"
+                lab.log(f"  {c['name']} crashed: {c['title']}", c["id"])
+            elif c["val_mean"] > parent["val_mean"] + 2 * (parent["val_sd"] or 0.02):
+                c["status"] = "screened_out"
+                lab.log(f"  {c['name']} screened out ({c['val_mean']:.4f}): {c['title']}", c["id"])
+            else:
+                active.append(c)
+
+        # Stage 2 (adaptive sequential replication): add 1 seed at a time with alpha-spending
+        promoted = False
+        for step_idx in range(1, n_seeds):
+            if not active:
+                break
+            rem = budget - lab.state["gpu_runs"]
+            if rem <= 0:
+                for c in active:
+                    c["status"] = "screened_out"
+                    lab.log(f"  {c['name']} dropped, out of budget: {c['title']}", c["id"])
+                break
+            active.sort(key=lambda c: c["val_mean"])
+            for c in active[rem:]:
+                c["status"] = "screened_out"
+                lab.log(f"  {c['name']} dropped, out of budget: {c['title']}", c["id"])
+            active = active[:rem]
+            s = seeds[step_idx]
+            list(lab.pool.map(lambda c, sd=s: lab.evaluate(c, [sd]), active))
+
+            next_active = []
+            is_last = (step_idx == n_seeds - 1)
+            step_alpha = alpha if is_last else (0.01 if step_idx == 1 else 0.015)
+            for c in active:
+                cv = [r["val"] for r in c["runs"] if r.get("ok")]
+                if len(cv) < 2:
+                    c["status"] = "crashed"
+                    continue
+                g = welch_gate(cv, pvals, step_alpha)
+                if g["promote"]:
+                    c["gate"], c["status"] = g, "promoted"
+                    promoted = True
+                    early = "" if is_last else f" [early @{len(cv)} seeds]"
+                    lab.log(f"  {c['name']} promoted{early}: {c['title']} | val {fmt(c)} "
+                            f"Δ={g['delta']:+.4f} p={g['p']:.3f}", c["id"])
+                elif is_last or statistics.mean(cv) >= parent["val_mean"]:
+                    c["gate"], c["status"] = g, "rejected"
+                    early = "" if is_last else f" [futility @{len(cv)} seeds]"
+                    lab.log(f"  {c['name']} rejected{early}: {c['title']} | val {fmt(c)} "
+                            f"Δ={g['delta']:+.4f} p={g['p']:.3f}", c["id"])
+                else:
+                    next_active.append(c)
+            active = next_active
+
+        if not promoted:
+            parent["fails"] += 1
+            lab.log(f"  no child of {parent['name']} passed the gate ({parent['fails']}/2) -> roll back", parent["id"])
+    finish(lab)
+
+
+def run_midtrain(budget_pre, budget_post, n_aa, n_seeds, alpha, gpus):
+    """Mid-training checkpoint snapshot branching.
+    Trains a model halfway, snapshots /lab WITH live weights + optimizer state (checkpoint.pt),
+    runs a mid-training A/A noise study from that checkpoint, then forks 4 GLM-5.4-proposed
+    second-half training regimes from the exact same mid-training weights."""
+    lab = Lab("midtrain", {"budget_pre": budget_pre, "budget_post": budget_post, "n_aa": n_aa,
+                           "n_seeds": n_seeds, "alpha": alpha, "gpus": gpus})
+    lab.start_workers(gpus)
+
+    # 1. Pretrain halfway on a GPU sandbox and snapshot /lab (including checkpoint.pt!)
+    sb = lab.workers.get()
+    try:
+        sb.exec("mkdir", "-p", "/lab").wait()
+        for f in ("harness.py", "midtrain_harness.py"):
+            sb.filesystem.write_text((HERE / "task" / f).read_text(), f"/lab/{f}")
+        p = sb.exec("python", "midtrain_harness.py", "--phase", "pretrain", "--seed", "0",
+                    "--budget", str(budget_pre), workdir="/lab", timeout=int(budget_pre * 3 + 60))
+        p.wait()
+        out = p.stdout.read().strip().splitlines()
+        pre = json.loads(out[-1])
+        if not pre.get("ok"):
+            raise RuntimeError(f"pretrain failed: {pre}")
+        ckpt_snap = sb.snapshot_directory("/lab").object_id
+        sb.exec("rm", "-rf", "/lab").wait()
+        sb.exec("mkdir", "-p", "/lab").wait()
+    finally:
+        lab.workers.put(sb)
+
+    lab.state["gpu_runs"] += 1
+    root = lab.new_node(None, "Half-trained checkpoint",
+                        f"15s pretrain ({pre['steps']} steps, {pre['ckpt_bytes'] // 1024} KB checkpoint.pt + AdamW state).",
+                        json.dumps({"phase": "pretrain", "steps": pre["steps"], "ckpt_bytes": pre["ckpt_bytes"],
+                                    "pretrain_val": round(pre["val"], 4)}, indent=2))
+    root["snapshot"] = ckpt_snap
+    root["status"] = "promoted"
+    lab.log(f"snapshotted live checkpoint {ckpt_snap[:12]} ({pre['ckpt_bytes'] // 1024} KB, {pre['steps']} steps, val {pre['val']:.4f})", root["id"])
+
+    def run_resume(snapshot_id, seed):
+        res = {"seed": seed, "ok": False}
+        w = lab.workers.get()
+        try:
+            w.mount_image("/lab", modal.Image.from_id(snapshot_id))
+            try:
+                p = w.exec("python", "midtrain_harness.py", "--phase", "resume", "--seed", str(seed),
+                           "--budget", str(budget_post), workdir="/lab", timeout=int(budget_post * 3 + 60))
+                p.wait()
+                out = p.stdout.read().strip().splitlines()
+                res = json.loads(out[-1]) if out and out[-1].startswith("{") else {**res, "error": p.stderr.read()[-800:]}
+            finally:
+                w.unmount_image("/lab")
+        except Exception as e:
+            res["error"] = repr(e)[-800:]
+        finally:
+            lab.workers.put(w)
+        return res
+
+    def eval_resume(node, seeds):
+        with lab.lock:
+            lab.state["gpu_runs"] += len(seeds)
+        runs = list(lab.seed_pool.map(lambda s: run_resume(node["snapshot"], s), seeds))
+        node["runs"] += runs
+        ok = [r["val"] for r in node["runs"] if r.get("ok")]
+        node["val_mean"] = statistics.mean(ok) if ok else None
+        node["val_sd"] = statistics.stdev(ok) if len(ok) > 1 else None
+        return runs
+
+    # 2. Mid-training A/A noise study from the exact same checkpoint snapshot
+    aa_seeds = list(range(n_aa))
+    eval_resume(root, aa_seeds)
+    v = [r["val"] for r in root["runs"] if r.get("ok")]
+    greedy_fa = sum(a < b for i, a in enumerate(v) for j, b in enumerate(v) if i != j) / (len(v) * (len(v) - 1))
+    g = min(4, len(v) // 2)
+    import random
+    rng, hits, trials = random.Random(0), 0, 2000
+    for _ in range(trials):
+        s = rng.sample(v, 2 * g)
+        hits += welch_gate(s[:g], s[g:], alpha)["promote"]
+    lab.state["midtrain_aa"] = {
+        "pretrain_val": pre["val"], "pretrain_steps": pre["steps"], "ckpt_bytes": pre["ckpt_bytes"],
+        "vals": v, "sd": statistics.stdev(v), "range": max(v) - min(v),
+        "greedy_false_accept": greedy_fa, "gate_false_accept": hits / trials,
+    }
+    lab.log(f"mid-training A/A ({len(v)} seeds from same checkpoint): val {fmt(root)}, "
+            f"sd={statistics.stdev(v):.4f}, range={max(v) - min(v):.4f} | "
+            f"false accepts: greedy {greedy_fa:.0%}, gated {hits / trials:.1%}", root["id"])
+
+    # 3. GLM 5.4 proposes 4 counterfactual second-half regimes; fork each from the checkpoint snapshot
+    ideas = llm.propose_regimes(pre["val"], pre["steps"], k=4)
+    pvals = v[:n_seeds]
+    kids = []
+    for idea in ideas:
+        child = lab.new_node(root["id"], idea["title"], idea["hypothesis"], json.dumps(idea["regime"], indent=2))
+        child["snapshot"] = lab.fork(ckpt_snap, {"regime.json": json.dumps(idea["regime"], indent=2)})
+        child["status"] = "running"
+        kids.append(child)
+    lab.log(f"forked {len(kids)} counterfactual second-half regimes from checkpoint snapshot", root["id"])
+
+    eval_seeds = list(range(100, 100 + n_seeds))
+    list(lab.pool.map(lambda c: eval_resume(c, eval_seeds), kids))
+    for c in kids:
+        cv = [r["val"] for r in c["runs"] if r.get("ok")]
+        if len(cv) < 2:
+            c["status"] = "crashed"
+            continue
+        c["gate"] = welch_gate(cv, pvals, alpha)
+        c["status"] = "promoted" if c["gate"]["promote"] else "rejected"
+        ct = [r["test"] for r in c["runs"] if r.get("ok")]
+        c["test_mean"] = statistics.mean(ct) if ct else None
+        lab.log(f"  {c['name']} {c['status']}: {c['title']} | val {fmt(c)} "
+                f"Δ={c['gate']['delta']:+.4f} p={c['gate']['p']:.3f}", c["id"])
+    finish(lab)
+
+
+def run_ablate(run_id, n, budget_s, gpus):
+    """Causal ablation of a run's champion: knock out each promoted edit along the winning
+    lineage one at a time, re-train on fresh seeds, and measure each edit's causal contribution."""
+    st = json.loads((RUNS / f"{run_id}.json").read_text())
+    src = st["nodes"]
+    path = []
+    cur = src[st["champion"]]
+    while cur:
+        path.append(cur)
+        cur = src.get(cur["parent"])
+    path.reverse()  # [n0, edit1, edit2, ..., champion]
+    champ_src = path[-1]
+    edits = path[1:]  # every promoted edit along the champion path
+
+    lab = Lab("ablate", {"source_run": run_id, "champion": champ_src["name"], "n": n,
+                         "budget_s": budget_s, "gpus": gpus})
+    lab.start_workers(gpus)
+    seeds = list(range(100, 100 + n))
+
+    champ_node = lab.new_node(None, f"Full Champion ({champ_src['name']})",
+                              "All promoted edits intact.", champ_src["code"])
+    champ_node["snapshot"] = champ_src["snapshot"]
+    champ_node["status"] = "running"
+
+    def make_knockout(idx_edit):
+        idx, ed = idx_edit
+        par = path[idx]  # parent right before this edit
+        try:
+            code = llm.ablate(champ_src["code"], ed["title"], ed["hypothesis"], par["code"], ed["code"])
+            node = lab.new_node(champ_node["id"], f"Without: {ed['title']}",
+                                f"Reverts {ed['name']} ({ed['title']}) from champion.", code)
+            node["snapshot"] = lab.fork(champ_src["snapshot"], {"train.py": code})
+            node["status"] = "running"
+            node["ablated_edit"] = {"name": ed["name"], "title": ed["title"], "hypothesis": ed["hypothesis"]}
+            return node
+        except Exception as e:
+            lab.log(f"could not ablate '{ed['title']}': {e!r}")
+            return None
+
+    knocks = [x for x in lab.pool.map(make_knockout, enumerate(edits)) if x]
+    all_nodes = [champ_node] + knocks
+    list(lab.pool.map(lambda x: lab.evaluate(x, seeds), all_nodes))
+    champ_node["status"] = "promoted"
+
+    cv = [r["val"] for r in champ_node["runs"] if r.get("ok")]
+    ct = [r["test"] for r in champ_node["runs"] if r.get("ok")]
+    champ_val, champ_test = statistics.mean(cv), statistics.mean(ct)
+    rows = []
+    for k in knocks:
+        kv = [r["val"] for r in k["runs"] if r.get("ok")]
+        kt = [r["test"] for r in k["runs"] if r.get("ok")]
+        if len(kv) < 2:
+            k["status"] = "crashed"
+            rows.append({**k["ablated_edit"], "crashed": True})
+            continue
+        # Test whether champion is significantly better than the knockout (removing edit hurts)
+        g = welch_gate(cv, kv, 0.05)
+        val_hurt = statistics.mean(kv) - champ_val
+        test_hurt = statistics.mean(kt) - champ_test
+        k["gate"] = {"delta": val_hurt, "p": g["p"], "t": g["t"], "promote": g["promote"]}
+        k["status"] = "promoted" if g["promote"] else "rejected"
+        rows.append({**k["ablated_edit"], "knockout_val": statistics.mean(kv), "val_hurt": val_hurt,
+                     "knockout_test": statistics.mean(kt), "test_hurt": test_hurt, "p": g["p"],
+                     "significant": g["promote"]})
+        lab.log(f"  knockout {k['ablated_edit']['title']}: val +{val_hurt:.4f} (test +{test_hurt:.4f}, p={g['p']:.4f})", k["id"])
+
+    lab.state["ablation"] = {"source_run": run_id, "champion": champ_src["name"],
+                             "champion_val": champ_val, "champion_test": champ_test, "rows": rows}
+    lab.state["champion"] = champ_node["id"]
+    lab.state["status"] = "done"
+    lab.save()
+
+
+def run_sample(run_id, budget_s, seed):
+    """Train baseline (Mochi) and champion once and generate Shakespeare text from the same prompt."""
+    st = json.loads((RUNS / f"{run_id}.json").read_text())
+    src = st["nodes"]
+    champ = src[st["champion"]]
+    base = src["n0"]
+    app = modal.App.lookup(APP_NAME, create_if_missing=True)
+    board = modal.Dict.from_name("capy-lab-runs", create_if_missing=True)
+    prompt_text = "ROMEO:\n"
+
+    sample_script = """
+import json, sys, time, torch, torch.nn.functional as F
+from harness import score
+text = open("/data/input.txt").read()
+chars = sorted(set(text))
+stoi = {c: i for i, c in enumerate(chars)}
+itos = {i: c for i, c in enumerate(chars)}
+data = torch.tensor([stoi[c] for c in text], dtype=torch.long)
+n = len(data)
+tr, va, te = data[:int(0.8*n)], data[int(0.8*n):int(0.9*n)], data[int(0.9*n):]
+device = "cuda" if torch.cuda.is_available() else "cpu"
+import train
+model = train.train(tr, len(chars), float(sys.argv[1]), int(sys.argv[2]), device)
+model.eval()
+val_loss = score(model, va, device)
+test_loss = score(model, te, device)
+prompt = sys.argv[3]
+idx = torch.tensor([[stoi[c] for c in prompt]], dtype=torch.long, device=device)
+g = torch.Generator(device=device).manual_seed(42)
+with torch.no_grad():
+    for _ in range(280):
+        cond = idx[:, -model.block_size:]
+        logits = model(cond)[:, -1, :] / 0.8
+        probs = F.softmax(logits, dim=-1)
+        nxt = torch.multinomial(probs, 1, generator=g)
+        idx = torch.cat([idx, nxt], dim=1)
+gen = "".join(itos[i] for i in idx[0].tolist())
+print(json.dumps({"val": val_loss, "test": test_loss, "text": gen}))
+"""
+    sb = modal.Sandbox.create(app=app, image=base_image, gpu=GPU, timeout=600, workdir="/", block_network=True)
+    sb.set_tags({"run": RUN_TAG})
+    results = {"source_run": run_id, "prompt": prompt_text, "seed": seed}
+    try:
+        for label, node in (("baseline", base), ("champion", champ)):
+            sb.mount_image("/lab", modal.Image.from_id(node["snapshot"]))
+            try:
+                sb.filesystem.write_text(sample_script, "/lab/_sample.py")
+                p = sb.exec("python", "_sample.py", str(budget_s), str(seed), prompt_text,
+                            workdir="/lab", timeout=int(budget_s * 3 + 60))
+                p.wait()
+                out = p.stdout.read().strip().splitlines()
+                r = json.loads(out[-1])
+                results[label] = {"name": node["name"], "title": node["title"], **r}
+                print(f"\n=== {label.upper()} ({node['name']}, val={r['val']:.4f}, test={r['test']:.4f}) ===\n{r['text']}\n")
+            finally:
+                sb.unmount_image("/lab")
+    finally:
+        sb.terminate()
+    (RUNS / "samples.json").write_text(json.dumps(results, indent=2))
+    board["__samples__"] = results
+    print("Saved runs/samples.json and board['__samples__']")
+
+
 def run_greedy(budget, budget_s):
     """The usual auto-research loop: one idea, one seed, keep it if the number went down."""
     lab = Lab("greedy", {"budget": budget, "k": 1, "n_seeds": 1, "budget_s": budget_s, "gpus": 1})
@@ -377,7 +707,7 @@ def run_audit(run_ids, n, budget_s, gpus):
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
-    ap.add_argument("mode", choices=["tree", "greedy", "aa", "final", "audit"])
+    ap.add_argument("mode", choices=["tree", "adaptive", "greedy", "aa", "final", "audit", "midtrain", "ablate", "sample"])
     ap.add_argument("runs", nargs="*")
     ap.add_argument("--budget", type=int, default=40, help="total GPU training runs")
     ap.add_argument("--k", type=int, default=4, help="hypotheses per expansion")
@@ -391,12 +721,20 @@ if __name__ == "__main__":
     try:
         if a.mode == "tree":
             run_tree(a.budget, a.k, a.seeds, a.alpha, a.budget_s, a.gpus)
+        elif a.mode == "adaptive":
+            run_adaptive(a.budget, a.k, a.seeds, a.alpha, a.budget_s, a.gpus)
         elif a.mode == "greedy":
             run_greedy(a.budget, a.budget_s)
         elif a.mode == "aa":
             run_aa(a.n, a.budget_s, a.alpha, a.gpus)
         elif a.mode == "audit":
             run_audit(a.runs, a.n if a.n != 12 else 4, a.budget_s, a.gpus)
+        elif a.mode == "midtrain":
+            run_midtrain(a.budget_s / 2, a.budget_s / 2, a.n, a.seeds, a.alpha, a.gpus)
+        elif a.mode == "ablate":
+            run_ablate(a.runs[0], a.n if a.n != 12 else 4, a.budget_s, a.gpus)
+        elif a.mode == "sample":
+            run_sample(a.runs[0], a.budget_s, 100)
         else:
             run_final(a.runs, a.n if a.n != 12 else 5, a.budget_s, a.gpus)
     finally:

@@ -25,8 +25,15 @@ def web():
     @api.get("/api/runs")
     def runs():
         out = [{"run_id": k, "mode": v["mode"], "status": v["status"], "gpu_runs": v["gpu_runs"], "t0": v["t0"]}
-               for k, v in board.items()]
+               for k, v in board.items() if not k.startswith("__") and isinstance(v, dict) and "mode" in v]
         return sorted(out, key=lambda r: -r["t0"])
+
+    @api.get("/api/samples")
+    def samples():
+        try:
+            return board["__samples__"]
+        except KeyError:
+            return {}
 
     @api.get("/api/run/{run_id}")
     def run(run_id: str):
