@@ -1,0 +1,154 @@
+{
+ "run_id": "aa-1206-081509-030d",
+ "mode": "aa",
+ "cfg": {
+  "n": 8,
+  "budget_s": 15.0,
+  "alpha": 0.05,
+  "gpus": 4,
+  "task": "bbbp"
+ },
+ "status": "done",
+ "gpu_runs": 8,
+ "nodes": {
+  "n0": {
+   "id": "n0",
+   "name": "Mochi",
+   "parent": null,
+   "title": "Baseline",
+   "hypothesis": "Unmodified starting point.",
+   "code": "\"\"\"Editable research surface for MoleculeNet BBBP (Blood-Brain Barrier Penetration).\n\nContract: train(X_train, y_train, budget_s, seed, device) -> nn.Module\n  - X_train: FloatTensor (N, 1034) \u2014 first 1024 dims are Morgan fingerprint bits (r=2),\n             last 10 dims are standardized RDKit physicochemical descriptors\n             (MolWt, LogP, TPSA, HBD, HBA, RotBonds, AromRings, HeavyAtoms, FracCSP3, Rings)\n  - y_train: FloatTensor (N,) with binary labels {0.0, 1.0} (1 = crosses blood-brain barrier)\n  - returned model maps X (B, 1034) -> logits (B,) or (B, 1)\n  - training must finish within budget_s seconds of wall clock\n\"\"\"\nimport time\n\nimport torch\nimport torch.nn as nn\nimport torch.nn.functional as F\n\nHIDDEN, BATCH, LR, EPOCHS = 128, 64, 1e-3, 40\n\n\nclass BBBPNet(nn.Module):\n    def __init__(self, in_dim):\n        super().__init__()\n        self.net = nn.Sequential(\n            nn.Linear(in_dim, HIDDEN),\n            nn.ReLU(),\n            nn.Linear(HIDDEN, 1),\n        )\n\n    def forward(self, x):\n        return self.net(x).squeeze(-1)\n\n\ndef train(X_train, y_train, budget_s, seed, device):\n    t0 = time.time()\n    torch.manual_seed(seed)\n    X = X_train.to(device)\n    y = y_train.to(device)\n    model = BBBPNet(X.shape[1]).to(device)\n    opt = torch.optim.AdamW(model.parameters(), lr=LR)\n    n = X.shape[0]\n    model.train()\n    for _ in range(EPOCHS):\n        if time.time() - t0 >= budget_s - 0.5:\n            break\n        perm = torch.randperm(n, device=device)\n        for i in range(0, n, BATCH):\n            if time.time() - t0 >= budget_s - 0.5:\n                break\n            idx = perm[i : i + BATCH]\n            loss = F.binary_cross_entropy_with_logits(model(X[idx]), y[idx])\n            opt.zero_grad(set_to_none=True)\n            loss.backward()\n            opt.step()\n    return model\n",
+   "snapshot": "im-01M956STDA3JV97VHV6BK8AGCE",
+   "runs": [
+    {
+     "seed": 0,
+     "ok": true,
+     "train_s": 5.08,
+     "val": 0.6744211912155151,
+     "val_auc": 0.8930769230769231,
+     "test": 0.2893831729888916,
+     "test_auc": NaN,
+     "params": 132609,
+     "device": "cuda"
+    },
+    {
+     "seed": 1,
+     "ok": true,
+     "train_s": 4.14,
+     "val": 0.7064356803894043,
+     "val_auc": 0.8905827505827506,
+     "test": 0.3096258342266083,
+     "test_auc": NaN,
+     "params": 132609,
+     "device": "cuda"
+    },
+    {
+     "seed": 2,
+     "ok": true,
+     "train_s": 3.77,
+     "val": 0.6533818244934082,
+     "val_auc": 0.8947319347319348,
+     "test": 0.31057611107826233,
+     "test_auc": NaN,
+     "params": 132609,
+     "device": "cuda"
+    },
+    {
+     "seed": 3,
+     "ok": true,
+     "train_s": 3.54,
+     "val": 0.6365112066268921,
+     "val_auc": 0.9021911421911422,
+     "test": 0.3073118031024933,
+     "test_auc": NaN,
+     "params": 132609,
+     "device": "cuda"
+    },
+    {
+     "seed": 4,
+     "ok": true,
+     "train_s": 3.05,
+     "val": 0.7103699445724487,
+     "val_auc": 0.8917249417249417,
+     "test": 0.2331930249929428,
+     "test_auc": NaN,
+     "params": 132609,
+     "device": "cuda"
+    },
+    {
+     "seed": 5,
+     "ok": true,
+     "train_s": 2.87,
+     "val": 0.6865907311439514,
+     "val_auc": 0.8941724941724941,
+     "test": 0.24916613101959229,
+     "test_auc": NaN,
+     "params": 132609,
+     "device": "cuda"
+    },
+    {
+     "seed": 6,
+     "ok": true,
+     "train_s": 3.05,
+     "val": 0.6962825655937195,
+     "val_auc": 0.8901631701631701,
+     "test": 0.24303817749023438,
+     "test_auc": NaN,
+     "params": 132609,
+     "device": "cuda"
+    },
+    {
+     "seed": 7,
+     "ok": true,
+     "train_s": 3.53,
+     "val": 0.6994328498840332,
+     "val_auc": 0.8908158508158508,
+     "test": 0.2748391032218933,
+     "test_auc": NaN,
+     "params": 132609,
+     "device": "cuda"
+    }
+   ],
+   "status": "promoted",
+   "fails": 0,
+   "depth": 0,
+   "gate": null,
+   "val_mean": 0.6829282492399216,
+   "val_sd": 0.02637559055490234
+  }
+ },
+ "events": [
+  {
+   "t": 75,
+   "msg": "4 GPU workers ready (network-blocked)",
+   "node": null
+  },
+  {
+   "t": 100,
+   "msg": "root Mochi: val 0.6829\u00b10.026 (n=8)",
+   "node": "n0"
+  },
+  {
+   "t": 103,
+   "msg": "A/A over 8 seeds: sd=0.0264 range=0.0739 | false accepts: greedy 50%, gated 3.8%",
+   "node": null
+  }
+ ],
+ "t0": 1796544909.6697176,
+ "aa": {
+  "vals": [
+   0.6744211912155151,
+   0.7064356803894043,
+   0.6533818244934082,
+   0.6365112066268921,
+   0.7103699445724487,
+   0.6865907311439514,
+   0.6962825655937195,
+   0.6994328498840332
+  ],
+  "sd": 0.02637559055490234,
+  "range": 0.07385873794555664,
+  "greedy_false_accept": 0.5,
+  "gate_false_accept": 0.0375
+ }
+}

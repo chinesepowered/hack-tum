@@ -19,6 +19,19 @@ train(data, vocab_size, budget_s, seed, device) -> nn.Module
 - only torch and the standard library are available; do not read files or the network
 The fixed harness then scores validation cross-entropy (lower is better)."""
 
+CONTRACT_BBBP = """The file train.py must keep this contract:
+train(X_train, y_train, budget_s, seed, device) -> nn.Module
+- X_train is a FloatTensor (N, 1034): 1024-bit Morgan fingerprint + 10 standardized RDKit physicochemical descriptors (MolWt, LogP, TPSA, HBD, HBA, RotBonds, AromRings, HeavyAtoms, FracCSP3, Rings)
+- y_train is a FloatTensor (N,) with binary labels {0.0, 1.0} (1 = crosses blood-brain barrier)
+- the returned model maps X (B, 1034) -> logits (B,) or (B, 1)
+- training must stop within budget_s seconds of wall clock (leave ~0.5s slack), on one small GPU
+- only torch and the standard library are available; do not read files or the network
+The fixed harness evaluates on an unseen Bemis-Murcko chemical scaffold validation split and scores binary cross-entropy loss (lower is better)."""
+
+
+def _contract(task):
+    return CONTRACT_BBBP if task == "bbbp" else CONTRACT
+
 
 def chat(prompt, max_tokens=12000, temperature=0.8):
     for attempt in range(6):
@@ -40,11 +53,13 @@ def chat(prompt, max_tokens=12000, temperature=0.8):
     raise RuntimeError("LLM request failed after retries")
 
 
-def propose(code, history, k):
+def propose(code, history, k, task="shakespeare"):
     """Ask for k distinct single-change hypotheses. history = lines describing earlier attempts."""
-    prompt = f"""You are a careful ML researcher improving a tiny char-level language model trained under a fixed wall-clock budget.
+    desc = ("improving a blood-brain barrier drug permeability classifier (MoleculeNet BBBP, unseen-scaffold split)"
+            if task == "bbbp" else "improving a tiny char-level language model trained under a fixed wall-clock budget")
+    prompt = f"""You are a careful ML researcher {desc}.
 
-{CONTRACT}
+{_contract(task)}
 
 Current train.py:
 ```python
@@ -65,8 +80,8 @@ Answer with only a JSON list of {k} objects with keys "title" (max 6 words), "hy
                 raise
 
 
-def implement(code, idea):
-    prompt = f"""{CONTRACT}
+def implement(code, idea, task="shakespeare"):
+    prompt = f"""{_contract(task)}
 
 Current train.py:
 ```python

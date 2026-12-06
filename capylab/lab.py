@@ -47,6 +47,13 @@ base_image = (
     )
 )
 
+bbbp_image = (
+    modal.Image.debian_slim(python_version="3.12")
+    .pip_install("torch==2.5.1", "numpy", "rdkit", "scikit-learn")
+    .add_local_file(HERE / "task_bbbp" / "prep_bbbp.py", "/prep_bbbp.py", copy=True)
+    .run_commands("mkdir -p /data /lab && python /prep_bbbp.py")
+)
+
 
 class Lab:
     def __init__(self, mode, cfg):
@@ -54,6 +61,9 @@ class Lab:
         self.board = modal.Dict.from_name("capy-lab-runs", create_if_missing=True)
         self.pool = ThreadPoolExecutor(32)
         self.seed_pool = ThreadPoolExecutor(32)  # separate from pool: evaluate() runs inside pool and waits on seeds
+        self.task = cfg.get("task", "shakespeare")
+        self.image = bbbp_image if self.task == "bbbp" else base_image
+        self.task_dir = HERE / ("task_bbbp" if self.task == "bbbp" else "task")
         self.state = {"run_id": f"{mode}-{time.strftime('%m%d-%H%M%S')}-{uuid.uuid4().hex[:4]}", "mode": mode,
                       "cfg": cfg, "status": "running", "gpu_runs": 0, "nodes": {}, "events": [], "t0": time.time()}
         self.cfg = cfg
@@ -91,7 +101,7 @@ class Lab:
         """Warm pool of long-lived GPU sandboxes (network-blocked). Experiments are mounted into them, so the
         workspace never holds more than n GPUs no matter how many branches are alive."""
         def one(_):
-            sb = modal.Sandbox.create(app=self.app, image=base_image, gpu=GPU, timeout=3 * 3600,
+            sb = modal.Sandbox.create(app=self.app, image=self.image, gpu=GPU, timeout=3 * 3600,
                                       workdir="/", block_network=True)
             sb.set_tags({"run": RUN_TAG})
             sb.exec("nvidia-smi", "-L").wait()
@@ -106,7 +116,7 @@ class Lab:
 
     def fork(self, parent_snapshot, files):
         """Branch: mount the parent's /lab snapshot on a throwaway CPU sandbox, edit, snapshot again."""
-        sb = modal.Sandbox.create(app=self.app, image=base_image, timeout=300, workdir="/", block_network=True)
+        sb = modal.Sandbox.create(app=self.app, image=self.image, timeout=300, workdir="/", block_network=True)
         try:
             if parent_snapshot:
                 sb.mount_image("/lab", modal.Image.from_id(parent_snapshot))
@@ -147,7 +157,7 @@ class Lab:
         return runs
 
     def make_root(self, seeds):
-        files = {f: (HERE / "task" / f).read_text() for f in ("train.py", "harness.py")}
+        files = {f: (self.task_dir / f).read_text() for f in ("train.py", "harness.py")}
         root = self.new_node(None, "Baseline", "Unmodified starting point.", files["train.py"])
         root["snapshot"] = self.fork(None, files)
         self.start_workers(self.cfg.get("gpus", 6))
@@ -170,11 +180,11 @@ class Lab:
 
     def hatch(self, parent, k):
         """LLM proposes k hypotheses for parent; each becomes a child snapshot forked from it."""
-        ideas = llm.propose(parent["code"], self.history(parent), k)
+        ideas = llm.propose(parent["code"], self.history(parent), k, task=self.task)
 
         def build(idea):
             try:
-                code = llm.implement(parent["code"], idea)
+                code = llm.implement(parent["code"], idea, task=self.task)
                 child = self.new_node(parent["id"], idea["title"], idea["hypothesis"], code)
                 child["snapshot"] = self.fork(parent["snapshot"], {"train.py": code})
                 child["status"] = "running"
@@ -203,8 +213,8 @@ def welch_gate(child_vals, parent_vals, alpha):
 
 
 # ---- search strategies ---------------------------------------------------
-def run_tree(budget, k, n_seeds, alpha, budget_s, gpus):
-    lab = Lab("tree", {"budget": budget, "k": k, "n_seeds": n_seeds, "alpha": alpha, "budget_s": budget_s, "gpus": gpus})
+def run_tree(budget, k, n_seeds, alpha, budget_s, gpus, task="shakespeare"):
+    lab = Lab("tree", {"budget": budget, "k": k, "n_seeds": n_seeds, "alpha": alpha, "budget_s": budget_s, "gpus": gpus, "task": task})
     seeds = list(range(n_seeds))
     lab.make_root(seeds)
     nodes = lab.state["nodes"]
@@ -255,12 +265,12 @@ def run_tree(budget, k, n_seeds, alpha, budget_s, gpus):
     finish(lab)
 
 
-def run_adaptive(budget, k, n_seeds, alpha, budget_s, gpus):
+def run_adaptive(budget, k, n_seeds, alpha, budget_s, gpus, task="shakespeare"):
     """Branching tree search with sequential adaptive seeds (alpha-spending + futility stopping).
     Obvious wins promote in 2 seeds (p < 0.01); clear non-improvements stop early; only close
     calls spend all n_seeds. Saves GPU runs to explore deeper in the same compute budget."""
     lab = Lab("adaptive", {"budget": budget, "k": k, "n_seeds": n_seeds, "alpha": alpha,
-                           "alpha_early": 0.01, "budget_s": budget_s, "gpus": gpus})
+                           "alpha_early": 0.01, "budget_s": budget_s, "gpus": gpus, "task": task})
     seeds = list(range(n_seeds))
     lab.make_root(seeds)
     nodes = lab.state["nodes"]
@@ -584,9 +594,9 @@ print(json.dumps({"val": val_loss, "test": test_loss, "text": gen}))
     print("Saved runs/samples.json and board['__samples__']")
 
 
-def run_greedy(budget, budget_s):
+def run_greedy(budget, budget_s, task="shakespeare"):
     """The usual auto-research loop: one idea, one seed, keep it if the number went down."""
-    lab = Lab("greedy", {"budget": budget, "k": 1, "n_seeds": 1, "budget_s": budget_s, "gpus": 1})
+    lab = Lab("greedy", {"budget": budget, "k": 1, "n_seeds": 1, "budget_s": budget_s, "gpus": 1, "task": task})
     cur = lab.make_root([0])
     while lab.state["gpu_runs"] < budget:
         kids = lab.hatch(cur, 1)
@@ -617,10 +627,10 @@ def finish(lab):
             champ["id"])
 
 
-def run_aa(n, budget_s, alpha, gpus):
+def run_aa(n, budget_s, alpha, gpus, task="shakespeare"):
     """A/A study: fork the SAME snapshot n times with different seeds, so every 'child' is a null edit.
     Measures how often each accept rule would promote an edit that changes nothing."""
-    lab = Lab("aa", {"n": n, "budget_s": budget_s, "alpha": alpha, "gpus": gpus})
+    lab = Lab("aa", {"n": n, "budget_s": budget_s, "alpha": alpha, "gpus": gpus, "task": task})
     root = lab.make_root(list(range(n)))
     v = [r["val"] for r in root["runs"] if r.get("ok")]
     greedy = sum(a < b for i, a in enumerate(v) for j, b in enumerate(v) if i != j) / (len(v) * (len(v) - 1))
@@ -663,7 +673,9 @@ def run_final(run_ids, n, budget_s, gpus):
 def run_audit(run_ids, n, budget_s, gpus):
     """Replication audit. Re-train every edit a run accepted, and its parent, on fresh seeds the search
     never used, then ask: does the accepted edit still beat its parent? Also reports hidden test loss."""
-    lab = Lab("audit", {"runs": run_ids, "n": n, "budget_s": budget_s, "gpus": gpus})
+    first = json.loads((RUNS / f"{run_ids[0]}.json").read_text())
+    task = first.get("cfg", {}).get("task", "shakespeare")
+    lab = Lab("audit", {"runs": run_ids, "n": n, "budget_s": budget_s, "gpus": gpus, "task": task})
     lab.start_workers(gpus)
     seeds = list(range(100, 100 + n))
     out = {}
@@ -679,7 +691,7 @@ def run_audit(run_ids, n, budget_s, gpus):
             node["snapshot"], node["status"] = src[nid]["snapshot"], "running"
             fresh[nid] = node
         list(lab.pool.map(lambda x: lab.evaluate(x, seeds), fresh.values()))
-        col = lambda nid, k: [r[k] for r in fresh[nid]["runs"] if r.get("ok")]
+        col = lambda nid, k: [r[k] for r in fresh[nid]["runs"] if r.get("ok") and k in r]
         steps = []
         for x in accepted:
             g = welch_gate(col(x["id"], "val"), col(x["parent"], "val"), 0.05)
@@ -690,15 +702,28 @@ def run_audit(run_ids, n, budget_s, gpus):
             if fresh[nid]["status"] == "running":
                 fresh[nid]["status"] = "promoted"
         champ, t0, t1 = src[st["champion"]], col("n0", "test"), col(st["champion"], "test")
-        out[rid] = {"mode": st["mode"], "gpu_runs": st["gpu_runs"], "steps": steps,
+        vauc0 = [v for v in col("n0", "val_auc") if v == v]
+        vauc1 = [v for v in col(st["champion"], "val_auc") if v == v]
+        tauc0 = [v for v in col("n0", "test_auc") if v == v]
+        tauc1 = [v for v in col(st["champion"], "test_auc") if v == v]
+        out[rid] = {"mode": st["mode"], "task": task, "gpu_runs": st["gpu_runs"], "steps": steps,
                     "accepted": len(steps), "replicated": sum(x["replicated"] for x in steps),
                     "champion": champ["name"], "champion_title": champ["title"], "claimed_val": champ["val_mean"],
                     "fresh_val": statistics.mean(col(st["champion"], "val")),
                     "baseline_test": statistics.mean(t0), "test": statistics.mean(t1), "test_sd": statistics.stdev(t1)}
+        if vauc0 and vauc1:
+            out[rid]["baseline_val_auc"] = statistics.mean(vauc0)
+            out[rid]["val_auc"] = statistics.mean(vauc1)
+            out[rid]["val_auc_sd"] = statistics.stdev(vauc1) if len(vauc1) > 1 else 0.0
+        if tauc0 and tauc1:
+            out[rid]["baseline_test_auc"] = statistics.mean(tauc0)
+            out[rid]["test_auc"] = statistics.mean(tauc1)
+            out[rid]["test_auc_sd"] = statistics.stdev(tauc1) if len(tauc1) > 1 else 0.0
         o = out[rid]
+        auc_s = f" | val AUC {o['baseline_val_auc']:.3f} -> {o['val_auc']:.3f}" if "val_auc" in o else ""
         lab.log(f"{rid}: {o['replicated']}/{o['accepted']} accepted edits replicate | champion {o['champion']} "
                 f"claimed val {o['claimed_val']:.4f}, fresh val {o['fresh_val']:.4f}, hidden test "
-                f"{o['baseline_test']:.4f} -> {o['test']:.4f}±{o['test_sd']:.4f}")
+                f"{o['baseline_test']:.4f} -> {o['test']:.4f}±{o['test_sd']:.4f}{auc_s}")
         lab.state["audit"] = out
         lab.save()
     lab.state["status"] = "done"
@@ -709,6 +734,7 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("mode", choices=["tree", "adaptive", "greedy", "aa", "final", "audit", "midtrain", "ablate", "sample"])
     ap.add_argument("runs", nargs="*")
+    ap.add_argument("--task", choices=["shakespeare", "bbbp"], default="shakespeare")
     ap.add_argument("--budget", type=int, default=40, help="total GPU training runs")
     ap.add_argument("--k", type=int, default=4, help="hypotheses per expansion")
     ap.add_argument("--seeds", type=int, default=4)
@@ -720,13 +746,13 @@ if __name__ == "__main__":
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(1))  # so the finally below frees the GPUs
     try:
         if a.mode == "tree":
-            run_tree(a.budget, a.k, a.seeds, a.alpha, a.budget_s, a.gpus)
+            run_tree(a.budget, a.k, a.seeds, a.alpha, a.budget_s, a.gpus, a.task)
         elif a.mode == "adaptive":
-            run_adaptive(a.budget, a.k, a.seeds, a.alpha, a.budget_s, a.gpus)
+            run_adaptive(a.budget, a.k, a.seeds, a.alpha, a.budget_s, a.gpus, a.task)
         elif a.mode == "greedy":
-            run_greedy(a.budget, a.budget_s)
+            run_greedy(a.budget, a.budget_s, a.task)
         elif a.mode == "aa":
-            run_aa(a.n, a.budget_s, a.alpha, a.gpus)
+            run_aa(a.n, a.budget_s, a.alpha, a.gpus, a.task)
         elif a.mode == "audit":
             run_audit(a.runs, a.n if a.n != 12 else 4, a.budget_s, a.gpus)
         elif a.mode == "midtrain":

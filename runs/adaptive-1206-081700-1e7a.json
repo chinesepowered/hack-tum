@@ -1,0 +1,898 @@
+{
+ "run_id": "adaptive-1206-081700-1e7a",
+ "mode": "adaptive",
+ "cfg": {
+  "budget": 48,
+  "k": 4,
+  "n_seeds": 4,
+  "alpha": 0.05,
+  "alpha_early": 0.01,
+  "budget_s": 15.0,
+  "gpus": 4,
+  "task": "bbbp"
+ },
+ "status": "done",
+ "gpu_runs": 45,
+ "nodes": {
+  "n0": {
+   "id": "n0",
+   "name": "Mochi",
+   "parent": null,
+   "title": "Baseline",
+   "hypothesis": "Unmodified starting point.",
+   "code": "\"\"\"Editable research surface for MoleculeNet BBBP (Blood-Brain Barrier Penetration).\n\nContract: train(X_train, y_train, budget_s, seed, device) -> nn.Module\n  - X_train: FloatTensor (N, 1034) \u2014 first 1024 dims are Morgan fingerprint bits (r=2),\n             last 10 dims are standardized RDKit physicochemical descriptors\n             (MolWt, LogP, TPSA, HBD, HBA, RotBonds, AromRings, HeavyAtoms, FracCSP3, Rings)\n  - y_train: FloatTensor (N,) with binary labels {0.0, 1.0} (1 = crosses blood-brain barrier)\n  - returned model maps X (B, 1034) -> logits (B,) or (B, 1)\n  - training must finish within budget_s seconds of wall clock\n\"\"\"\nimport time\n\nimport torch\nimport torch.nn as nn\nimport torch.nn.functional as F\n\nHIDDEN, BATCH, LR, EPOCHS = 128, 64, 1e-3, 40\n\n\nclass BBBPNet(nn.Module):\n    def __init__(self, in_dim):\n        super().__init__()\n        self.net = nn.Sequential(\n            nn.Linear(in_dim, HIDDEN),\n            nn.ReLU(),\n            nn.Linear(HIDDEN, 1),\n        )\n\n    def forward(self, x):\n        return self.net(x).squeeze(-1)\n\n\ndef train(X_train, y_train, budget_s, seed, device):\n    t0 = time.time()\n    torch.manual_seed(seed)\n    X = X_train.to(device)\n    y = y_train.to(device)\n    model = BBBPNet(X.shape[1]).to(device)\n    opt = torch.optim.AdamW(model.parameters(), lr=LR)\n    n = X.shape[0]\n    model.train()\n    for _ in range(EPOCHS):\n        if time.time() - t0 >= budget_s - 0.5:\n            break\n        perm = torch.randperm(n, device=device)\n        for i in range(0, n, BATCH):\n            if time.time() - t0 >= budget_s - 0.5:\n                break\n            idx = perm[i : i + BATCH]\n            loss = F.binary_cross_entropy_with_logits(model(X[idx]), y[idx])\n            opt.zero_grad(set_to_none=True)\n            loss.backward()\n            opt.step()\n    return model\n",
+   "snapshot": "im-01M956V2S2WQ62NBCTB3G7RVTP",
+   "runs": [
+    {
+     "seed": 0,
+     "ok": true,
+     "train_s": 4.0,
+     "val": 0.6744211912155151,
+     "val_auc": 0.8930769230769231,
+     "test": 0.2893831729888916,
+     "test_auc": NaN,
+     "params": 132609,
+     "device": "cuda"
+    },
+    {
+     "seed": 1,
+     "ok": true,
+     "train_s": 4.02,
+     "val": 0.7064356803894043,
+     "val_auc": 0.8905827505827506,
+     "test": 0.3096258342266083,
+     "test_auc": NaN,
+     "params": 132609,
+     "device": "cuda"
+    },
+    {
+     "seed": 2,
+     "ok": true,
+     "train_s": 3.99,
+     "val": 0.6533818244934082,
+     "val_auc": 0.8947319347319348,
+     "test": 0.31057611107826233,
+     "test_auc": NaN,
+     "params": 132609,
+     "device": "cuda"
+    },
+    {
+     "seed": 3,
+     "ok": true,
+     "train_s": 4.02,
+     "val": 0.6365112066268921,
+     "val_auc": 0.9021911421911422,
+     "test": 0.3073118031024933,
+     "test_auc": NaN,
+     "params": 132609,
+     "device": "cuda"
+    }
+   ],
+   "status": "promoted",
+   "fails": 0,
+   "depth": 0,
+   "gate": null,
+   "val_mean": 0.6676874756813049,
+   "val_sd": 0.03012959619742327
+  },
+  "n1": {
+   "id": "n1",
+   "name": "Biscuit",
+   "parent": "n0",
+   "title": "Cosine learning rate decay",
+   "hypothesis": "Replace the constant 1e-3 AdamW learning rate with a cosine annealing schedule decaying to ~1e-5 over the epoch budget, because the low late-training learning rate stabilizes weight updates and lets the model settle into a lower-loss minimum.",
+   "code": "\"\"\"Editable research surface for MoleculeNet BBBP (Blood-Brain Barrier Penetration).\n\nContract: train(X_train, y_train, budget_s, seed, device) -> nn.Module\n  - X_train: FloatTensor (N, 1034) \u2014 first 1024 dims are Morgan fingerprint bits (r=2),\n             last 10 dims are standardized RDKit physicochemical descriptors\n             (MolWt, LogP, TPSA, HBD, HBA, RotBonds, AromRings, HeavyAtoms, FracCSP3, Rings)\n  - y_train: FloatTensor (N,) with binary labels {0.0, 1.0} (1 = crosses blood-brain barrier)\n  - returned model maps X (B, 1034) -> logits (B,) or (B, 1)\n  - training must finish within budget_s seconds of wall clock\n\"\"\"\nimport time\n\nimport torch\nimport torch.nn as nn\nimport torch.nn.functional as F\n\nHIDDEN, BATCH, LR, EPOCHS = 128, 64, 1e-3, 40\nETA_MIN = 1e-5\n\n\nclass BBBPNet(nn.Module):\n    def __init__(self, in_dim):\n        super().__init__()\n        self.net = nn.Sequential(\n            nn.Linear(in_dim, HIDDEN),\n            nn.ReLU(),\n            nn.Linear(HIDDEN, 1),\n        )\n\n    def forward(self, x):\n        return self.net(x).squeeze(-1)\n\n\ndef train(X_train, y_train, budget_s, seed, device):\n    t0 = time.time()\n    torch.manual_seed(seed)\n    X = X_train.to(device)\n    y = y_train.to(device)\n    model = BBBPNet(X.shape[1]).to(device)\n    opt = torch.optim.AdamW(model.parameters(), lr=LR)\n    sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=EPOCHS, eta_min=ETA_MIN)\n    n = X.shape[0]\n    model.train()\n    for _ in range(EPOCHS):\n        if time.time() - t0 >= budget_s - 0.5:\n            break\n        perm = torch.randperm(n, device=device)\n        for i in range(0, n, BATCH):\n            if time.time() - t0 >= budget_s - 0.5:\n                break\n            idx = perm[i : i + BATCH]\n            loss = F.binary_cross_entropy_with_logits(model(X[idx]), y[idx])\n            opt.zero_grad(set_to_none=True)\n            loss.backward()\n            opt.step()\n        sched.step()\n    return model\n",
+   "snapshot": "im-01M956VS184W0C81C6Z1E2D2JB",
+   "runs": [
+    {
+     "seed": 0,
+     "ok": true,
+     "train_s": 3.56,
+     "val": 0.5223900675773621,
+     "val_auc": 0.9072727272727273,
+     "test": 0.2206365168094635,
+     "test_auc": NaN,
+     "params": 132609,
+     "device": "cuda"
+    },
+    {
+     "seed": 1,
+     "ok": true,
+     "train_s": 2.99,
+     "val": 0.5374454855918884,
+     "val_auc": 0.9062937062937063,
+     "test": 0.23261797428131104,
+     "test_auc": NaN,
+     "params": 132609,
+     "device": "cuda"
+    }
+   ],
+   "status": "promoted",
+   "fails": 0,
+   "depth": 1,
+   "gate": {
+    "p": 0.0006435958282061692,
+    "t": -8.180681044178446,
+    "delta": -0.1377696990966797,
+    "promote": true
+   },
+   "val_mean": 0.5299177765846252,
+   "val_sd": 0.010645788171669703
+  },
+  "n2": {
+   "id": "n2",
+   "name": "Yuzu",
+   "parent": "n0",
+   "title": "BCE label smoothing",
+   "hypothesis": "Train against smoothed targets y*(1-eps)+eps/2 with eps=0.1 in the BCE loss, because penalizing overconfident predictions should improve calibration and thus lower log loss on the scaffold-shifted validation distribution.",
+   "code": "\"\"\"Editable research surface for MoleculeNet BBBP (Blood-Brain Barrier Penetration).\n\nContract: train(X_train, y_train, budget_s, seed, device) -> nn.Module\n  - X_train: FloatTensor (N, 1034) \u2014 first 1024 dims are Morgan fingerprint bits (r=2),\n             last 10 dims are standardized RDKit physicochemical descriptors\n             (MolWt, LogP, TPSA, HBD, HBA, RotBonds, AromRings, HeavyAtoms, FracCSP3, Rings)\n  - y_train: FloatTensor (N,) with binary labels {0.0, 1.0} (1 = crosses blood-brain barrier)\n  - returned model maps X (B, 1034) -> logits (B,) or (B, 1)\n  - training must finish within budget_s seconds of wall clock\n\"\"\"\nimport time\n\nimport torch\nimport torch.nn as nn\nimport torch.nn.functional as F\n\nHIDDEN, BATCH, LR, EPOCHS = 128, 64, 1e-3, 40\nEPS = 0.1\n\n\nclass BBBPNet(nn.Module):\n    def __init__(self, in_dim):\n        super().__init__()\n        self.net = nn.Sequential(\n            nn.Linear(in_dim, HIDDEN),\n            nn.ReLU(),\n            nn.Linear(HIDDEN, 1),\n        )\n\n    def forward(self, x):\n        return self.net(x).squeeze(-1)\n\n\ndef train(X_train, y_train, budget_s, seed, device):\n    t0 = time.time()\n    torch.manual_seed(seed)\n    X = X_train.to(device)\n    y = y_train.to(device)\n    model = BBBPNet(X.shape[1]).to(device)\n    opt = torch.optim.AdamW(model.parameters(), lr=LR)\n    n = X.shape[0]\n    model.train()\n    for _ in range(EPOCHS):\n        if time.time() - t0 >= budget_s - 0.5:\n            break\n        perm = torch.randperm(n, device=device)\n        for i in range(0, n, BATCH):\n            if time.time() - t0 >= budget_s - 0.5:\n                break\n            idx = perm[i : i + BATCH]\n            y_smooth = y[idx] * (1.0 - EPS) + EPS / 2.0\n            loss = F.binary_cross_entropy_with_logits(model(X[idx]), y_smooth)\n            opt.zero_grad(set_to_none=True)\n            loss.backward()\n            opt.step()\n    return model\n",
+   "snapshot": "im-01M956VSVGJ1M5DPD26G7AFKDY",
+   "runs": [
+    {
+     "seed": 0,
+     "ok": true,
+     "train_s": 3.6,
+     "val": 0.4427034854888916,
+     "val_auc": 0.8635897435897436,
+     "test": 0.23172220587730408,
+     "test_auc": NaN,
+     "params": 132609,
+     "device": "cuda"
+    },
+    {
+     "seed": 1,
+     "ok": true,
+     "train_s": 3.23,
+     "val": 0.4827505648136139,
+     "val_auc": 0.8459673659673659,
+     "test": 0.21373333036899567,
+     "test_auc": NaN,
+     "params": 132609,
+     "device": "cuda"
+    }
+   ],
+   "status": "promoted",
+   "fails": 2,
+   "depth": 1,
+   "gate": {
+    "p": 0.0053571866246689605,
+    "t": -8.179526922319772,
+    "delta": -0.20496045053005219,
+    "promote": true
+   },
+   "val_mean": 0.46272702515125275,
+   "val_sd": 0.028317561357226715
+  },
+  "n3": {
+   "id": "n3",
+   "name": "Pumpkin",
+   "parent": "n0",
+   "title": "Fingerprint dropout augmentation",
+   "hypothesis": "Apply nn.Dropout(p=0.2) only to the 1024 Morgan-bit inputs before the first layer, which acts as bit-mask data augmentation so the model cannot over-rely on specific substructures and should generalize better to unseen scaffolds.",
+   "code": "\"\"\"Editable research surface for MoleculeNet BBBP (Blood-Brain Barrier Penetration).\n\nContract: train(X_train, y_train, budget_s, seed, device) -> nn.Module\n  - X_train: FloatTensor (N, 1034) \u2014 first 1024 dims are Morgan fingerprint bits (r=2),\n             last 10 dims are standardized RDKit physicochemical descriptors\n             (MolWt, LogP, TPSA, HBD, HBA, RotBonds, AromRings, HeavyAtoms, FracCSP3, Rings)\n  - y_train: FloatTensor (N,) with binary labels {0.0, 1.0} (1 = crosses blood-brain barrier)\n  - returned model maps X (B, 1034) -> logits (B,) or (B, 1)\n  - training must finish within budget_s seconds of wall clock\n\"\"\"\nimport time\n\nimport torch\nimport torch.nn as nn\nimport torch.nn.functional as F\n\nHIDDEN, BATCH, LR, EPOCHS = 128, 64, 1e-3, 40\n\n\nclass BBBPNet(nn.Module):\n    def __init__(self, in_dim):\n        super().__init__()\n        # Fingerprint dropout augmentation: bit-mask augmentation on the 1024\n        # Morgan-bit inputs only; the 10 descriptor dims pass through untouched.\n        self.fp_dropout = nn.Dropout(p=0.2)\n        self.net = nn.Sequential(\n            nn.Linear(in_dim, HIDDEN),\n            nn.ReLU(),\n            nn.Linear(HIDDEN, 1),\n        )\n\n    def forward(self, x):\n        fp = self.fp_dropout(x[..., :1024])\n        x = torch.cat([fp, x[..., 1024:]], dim=-1)\n        return self.net(x).squeeze(-1)\n\n\ndef train(X_train, y_train, budget_s, seed, device):\n    t0 = time.time()\n    torch.manual_seed(seed)\n    X = X_train.to(device)\n    y = y_train.to(device)\n    model = BBBPNet(X.shape[1]).to(device)\n    opt = torch.optim.AdamW(model.parameters(), lr=LR)\n    n = X.shape[0]\n    model.train()\n    for _ in range(EPOCHS):\n        if time.time() - t0 >= budget_s - 0.5:\n            break\n        perm = torch.randperm(n, device=device)\n        for i in range(0, n, BATCH):\n            if time.time() - t0 >= budget_s - 0.5:\n                break\n            idx = perm[i : i + BATCH]\n            loss = F.binary_cross_entropy_with_logits(model(X[idx]), y[idx])\n            opt.zero_grad(set_to_none=True)\n            loss.backward()\n            opt.step()\n    return model\n",
+   "snapshot": "im-01M956VSTNSJR25XQ4ZZ9J7V2J",
+   "runs": [
+    {
+     "seed": 0,
+     "ok": true,
+     "train_s": 3.77,
+     "val": 0.4809688925743103,
+     "val_auc": 0.9174825174825175,
+     "test": 0.1886056661605835,
+     "test_auc": NaN,
+     "params": 132609,
+     "device": "cuda"
+    },
+    {
+     "seed": 1,
+     "ok": true,
+     "train_s": 3.13,
+     "val": 0.5246309638023376,
+     "val_auc": 0.9133799533799534,
+     "test": 0.19269947707653046,
+     "test_auc": NaN,
+     "params": 132609,
+     "device": "cuda"
+    },
+    {
+     "seed": 2,
+     "ok": true,
+     "train_s": 3.15,
+     "val": 0.4977775812149048,
+     "val_auc": 0.921911421911422,
+     "test": 0.1743127554655075,
+     "test_auc": NaN,
+     "params": 132609,
+     "device": "cuda"
+    }
+   ],
+   "status": "promoted",
+   "fails": 0,
+   "depth": 1,
+   "gate": {
+    "p": 0.00019160312931019045,
+    "t": -8.449188196865387,
+    "delta": -0.16656166315078735,
+    "promote": true
+   },
+   "val_mean": 0.5011258125305176,
+   "val_sd": 0.02202276335266469
+  },
+  "n4": {
+   "id": "n4",
+   "name": "Tofu",
+   "parent": "n0",
+   "title": "Budget-split seed ensemble",
+   "hypothesis": "Replace the single model with K=5 independently seeded small MLPs trained sequentially within the same time budget and average their logits at inference, since ensembling reduces prediction variance and reliably lowers expected cross-entropy.",
+   "code": "\"\"\"Editable research surface for MoleculeNet BBBP (Blood-Brain Barrier Penetration).\n\nContract: train(X_train, y_train, budget_s, seed, device) -> nn.Module\n  - X_train: FloatTensor (N, 1034) \u2014 first 1024 dims are Morgan fingerprint bits (r=2),\n             last 10 dims are standardized RDKit physicochemical descriptors\n             (MolWt, LogP, TPSA, HBD, HBA, RotBonds, AromRings, HeavyAtoms, FracCSP3, Rings)\n  - y_train: FloatTensor (N,) with binary labels {0.0, 1.0} (1 = crosses blood-brain barrier)\n  - returned model maps X (B, 1034) -> logits (B,) or (B, 1)\n  - training must finish within budget_s seconds of wall clock\n\"\"\"\nimport time\n\nimport torch\nimport torch.nn as nn\nimport torch.nn.functional as F\n\nHIDDEN, BATCH, LR, EPOCHS = 128, 64, 1e-3, 40\nK = 5\n\n\nclass BBBPNet(nn.Module):\n    def __init__(self, in_dim):\n        super().__init__()\n        self.net = nn.Sequential(\n            nn.Linear(in_dim, HIDDEN),\n            nn.ReLU(),\n            nn.Linear(HIDDEN, 1),\n        )\n\n    def forward(self, x):\n        return self.net(x).squeeze(-1)\n\n\nclass Ensemble(nn.Module):\n    \"\"\"Averages the logits of K independently seeded members.\"\"\"\n\n    def __init__(self, members):\n        super().__init__()\n        self.members = nn.ModuleList(members)\n\n    def forward(self, x):\n        return torch.stack([m(x) for m in self.members], dim=0).mean(dim=0)\n\n\ndef train(X_train, y_train, budget_s, seed, device):\n    t0 = time.time()\n    X = X_train.to(device)\n    y = y_train.to(device)\n    n = X.shape[0]\n    total = budget_s - 0.5  # keep ~0.5s slack overall\n    members = []\n    for k in range(K):\n        torch.manual_seed(seed + k)  # independent init and shuffling per member\n        model = BBBPNet(X.shape[1]).to(device)\n        opt = torch.optim.AdamW(model.parameters(), lr=LR)\n        deadline = t0 + total * (k + 1) / K  # equal share of the time budget\n        model.train()\n        for _ in range(EPOCHS):\n            if time.time() >= deadline:\n                break\n            perm = torch.randperm(n, device=device)\n            for i in range(0, n, BATCH):\n                if time.time() >= deadline:\n                    break\n                idx = perm[i : i + BATCH]\n                loss = F.binary_cross_entropy_with_logits(model(X[idx]), y[idx])\n                opt.zero_grad(set_to_none=True)\n                loss.backward()\n                opt.step()\n        members.append(model)\n    return Ensemble(members)\n",
+   "snapshot": "im-01M956VXEGB1EBVFWFK9WDGDNC",
+   "runs": [
+    {
+     "seed": 0,
+     "ok": true,
+     "train_s": 6.68,
+     "val": 0.5793463587760925,
+     "val_auc": 0.9013519813519815,
+     "test": 0.2504080832004547,
+     "test_auc": NaN,
+     "params": 663045,
+     "device": "cuda"
+    },
+    {
+     "seed": 1,
+     "ok": true,
+     "train_s": 6.65,
+     "val": 0.6669664978981018,
+     "val_auc": 0.8952913752913753,
+     "test": 0.26685628294944763,
+     "test_auc": NaN,
+     "params": 663045,
+     "device": "cuda"
+    },
+    {
+     "seed": 2,
+     "ok": true,
+     "train_s": 6.76,
+     "val": 0.6718785166740417,
+     "val_auc": 0.8955710955710955,
+     "test": 0.25882288813591003,
+     "test_auc": NaN,
+     "params": 663045,
+     "device": "cuda"
+    },
+    {
+     "seed": 3,
+     "ok": true,
+     "train_s": 6.69,
+     "val": 0.6683782935142517,
+     "val_auc": 0.8939393939393939,
+     "test": 0.2447436898946762,
+     "test_auc": NaN,
+     "params": 663045,
+     "device": "cuda"
+    }
+   ],
+   "status": "rejected",
+   "fails": 0,
+   "depth": 1,
+   "gate": {
+    "p": 0.23502212900294459,
+    "t": -0.7782680872400454,
+    "delta": -0.021045058965682983,
+    "promote": false
+   },
+   "val_mean": 0.646642416715622,
+   "val_sd": 0.044911530707340254
+  },
+  "n5": {
+   "id": "n5",
+   "name": "Peanut",
+   "parent": "n2",
+   "title": "Fingerprint bit-dropout augmentation",
+   "hypothesis": "During training only, independently zero each of the 1024 Morgan bits with probability ~0.1, because this input augmentation prevents memorization of exact bit patterns and forces distributed, perturbation-robust substructure features that should transfer better to unseen scaffolds.",
+   "code": "\"\"\"Editable research surface for MoleculeNet BBBP (Blood-Brain Barrier Penetration).\n\nContract: train(X_train, y_train, budget_s, seed, device) -> nn.Module\n  - X_train: FloatTensor (N, 1034) \u2014 first 1024 dims are Morgan fingerprint bits (r=2),\n             last 10 dims are standardized RDKit physicochemical descriptors\n             (MolWt, LogP, TPSA, HBD, HBA, RotBonds, AromRings, HeavyAtoms, FracCSP3, Rings)\n  - y_train: FloatTensor (N,) with binary labels {0.0, 1.0} (1 = crosses blood-brain barrier)\n  - returned model maps X (B, 1034) -> logits (B,) or (B, 1)\n  - training must finish within budget_s seconds of wall clock\n\"\"\"\nimport time\n\nimport torch\nimport torch.nn as nn\nimport torch.nn.functional as F\n\nHIDDEN, BATCH, LR, EPOCHS = 128, 64, 1e-3, 40\nEPS = 0.1\nFP_BITS = 1024\nBIT_DROP_P = 0.1\n\n\nclass BBBPNet(nn.Module):\n    def __init__(self, in_dim):\n        super().__init__()\n        self.net = nn.Sequential(\n            nn.Linear(in_dim, HIDDEN),\n            nn.ReLU(),\n            nn.Linear(HIDDEN, 1),\n        )\n\n    def forward(self, x):\n        return self.net(x).squeeze(-1)\n\n\ndef train(X_train, y_train, budget_s, seed, device):\n    t0 = time.time()\n    torch.manual_seed(seed)\n    X = X_train.to(device)\n    y = y_train.to(device)\n    model = BBBPNet(X.shape[1]).to(device)\n    opt = torch.optim.AdamW(model.parameters(), lr=LR)\n    n = X.shape[0]\n    model.train()\n    for _ in range(EPOCHS):\n        if time.time() - t0 >= budget_s - 0.5:\n            break\n        perm = torch.randperm(n, device=device)\n        for i in range(0, n, BATCH):\n            if time.time() - t0 >= budget_s - 0.5:\n                break\n            idx = perm[i : i + BATCH]\n            xb = X[idx]\n            # Fingerprint bit-dropout augmentation (training only): independently\n            # zero each of the 1024 Morgan bits with probability BIT_DROP_P.\n            keep = (torch.rand(xb.shape[0], FP_BITS, device=device) >= BIT_DROP_P).to(xb.dtype)\n            xb[:, :FP_BITS] *= keep\n            y_smooth = y[idx] * (1.0 - EPS) + EPS / 2.0\n            loss = F.binary_cross_entropy_with_logits(model(xb), y_smooth)\n            opt.zero_grad(set_to_none=True)\n            loss.backward()\n            opt.step()\n    return model\n",
+   "snapshot": "im-01M956XTDT2HZWSSTKF2DGRRG1",
+   "runs": [
+    {
+     "seed": 0,
+     "ok": true,
+     "train_s": 3.53,
+     "val": 0.41021648049354553,
+     "val_auc": 0.8894172494172494,
+     "test": 0.19869425892829895,
+     "test_auc": NaN,
+     "params": 132609,
+     "device": "cuda"
+    },
+    {
+     "seed": 1,
+     "ok": true,
+     "train_s": 3.53,
+     "val": 0.39804378151893616,
+     "val_auc": 0.888904428904429,
+     "test": 0.20973987877368927,
+     "test_auc": NaN,
+     "params": 132609,
+     "device": "cuda"
+    },
+    {
+     "seed": 2,
+     "ok": true,
+     "train_s": 3.08,
+     "val": 0.38732901215553284,
+     "val_auc": 0.8922144522144522,
+     "test": 0.24264107644557953,
+     "test_auc": NaN,
+     "params": 132609,
+     "device": "cuda"
+    },
+    {
+     "seed": 3,
+     "ok": true,
+     "train_s": 3.1,
+     "val": 0.3863914906978607,
+     "val_auc": 0.8936596736596736,
+     "test": 0.20404045283794403,
+     "test_auc": NaN,
+     "params": 132609,
+     "device": "cuda"
+    }
+   ],
+   "status": "rejected",
+   "fails": 0,
+   "depth": 2,
+   "gate": {
+    "p": 0.08143069125081137,
+    "t": -3.2346677847806675,
+    "delta": -0.06723183393478394,
+    "promote": false
+   },
+   "val_mean": 0.3954951912164688,
+   "val_sd": 0.011147129886163211
+  },
+  "n6": {
+   "id": "n6",
+   "name": "Miso",
+   "parent": "n2",
+   "title": "Two-tower descriptor/fingerprint encoder",
+   "hypothesis": "Replace the single first layer with separate linear embeddings for the 1024-bit block and the 10-descriptor block (concatenated before the nonlinearity), because strong dense BBB correlates like TPSA, LogP, and HBD are currently drowned out by a thousand sparse bits competing for the same hidden weights.",
+   "code": "\"\"\"Editable research surface for MoleculeNet BBBP (Blood-Brain Barrier Penetration).\n\nContract: train(X_train, y_train, budget_s, seed, device) -> nn.Module\n  - X_train: FloatTensor (N, 1034) \u2014 first 1024 dims are Morgan fingerprint bits (r=2),\n             last 10 dims are standardized RDKit physicochemical descriptors\n             (MolWt, LogP, TPSA, HBD, HBA, RotBonds, AromRings, HeavyAtoms, FracCSP3, Rings)\n  - y_train: FloatTensor (N,) with binary labels {0.0, 1.0} (1 = crosses blood-brain barrier)\n  - returned model maps X (B, 1034) -> logits (B,) or (B, 1)\n  - training must finish within budget_s seconds of wall clock\n\"\"\"\nimport time\n\nimport torch\nimport torch.nn as nn\nimport torch.nn.functional as F\n\nHIDDEN, BATCH, LR, EPOCHS = 128, 64, 1e-3, 40\nEPS = 0.1\n\n\nclass BBBPNet(nn.Module):\n    def __init__(self, in_dim):\n        super().__init__()\n        fp_dim = in_dim - 10\n        # Two-tower encoder: separate linear embeddings for the sparse fingerprint\n        # block and the dense descriptor block, concatenated before the nonlinearity.\n        self.fp_tower = nn.Linear(fp_dim, HIDDEN)\n        self.desc_tower = nn.Linear(10, HIDDEN)\n        self.head = nn.Linear(2 * HIDDEN, 1)\n\n    def forward(self, x):\n        h = torch.cat(\n            [self.fp_tower(x[:, :-10]), self.desc_tower(x[:, -10:])], dim=1\n        )\n        return self.head(F.relu(h)).squeeze(-1)\n\n\ndef train(X_train, y_train, budget_s, seed, device):\n    t0 = time.time()\n    torch.manual_seed(seed)\n    X = X_train.to(device)\n    y = y_train.to(device)\n    model = BBBPNet(X.shape[1]).to(device)\n    opt = torch.optim.AdamW(model.parameters(), lr=LR)\n    n = X.shape[0]\n    model.train()\n    for _ in range(EPOCHS):\n        if time.time() - t0 >= budget_s - 0.5:\n            break\n        perm = torch.randperm(n, device=device)\n        for i in range(0, n, BATCH):\n            if time.time() - t0 >= budget_s - 0.5:\n                break\n            idx = perm[i : i + BATCH]\n            y_smooth = y[idx] * (1.0 - EPS) + EPS / 2.0\n            loss = F.binary_cross_entropy_with_logits(model(X[idx]), y_smooth)\n            opt.zero_grad(set_to_none=True)\n            loss.backward()\n            opt.step()\n    return model\n",
+   "snapshot": "im-01M956XWT5GGF93G0ATKAKHWBV",
+   "runs": [
+    {
+     "seed": 0,
+     "ok": true,
+     "train_s": 3.4,
+     "val": 0.48940709233283997,
+     "val_auc": 0.8336130536130537,
+     "test": 0.23773960769176483,
+     "test_auc": NaN,
+     "params": 132865,
+     "device": "cuda"
+    },
+    {
+     "seed": 1,
+     "ok": true,
+     "train_s": 3.29,
+     "val": 0.4877340793609619,
+     "val_auc": 0.838927738927739,
+     "test": 0.216748908162117,
+     "test_auc": NaN,
+     "params": 132865,
+     "device": "cuda"
+    }
+   ],
+   "status": "rejected",
+   "fails": 0,
+   "depth": 2,
+   "gate": {
+    "p": 0.7903188841230301,
+    "t": 1.2895341636616984,
+    "delta": 0.025843560695648193,
+    "promote": false
+   },
+   "val_mean": 0.48857058584690094,
+   "val_sd": 0.0011829988174280291
+  },
+  "n7": {
+   "id": "n7",
+   "name": "Clover",
+   "parent": "n2",
+   "title": "Holdout-fitted temperature scaling",
+   "hypothesis": "Reserve ~10% of training molecules, fit the model on the rest, then learn one temperature scalar minimizing BCE on the holdout and fold it into the final linear layer, because directly rescaling logit magnitudes to match observed error rates corrects residual miscalibration that dominates log loss under scaffold shift.",
+   "code": "\"\"\"Editable research surface for MoleculeNet BBBP (Blood-Brain Barrier Penetration).\n\nContract: train(X_train, y_train, budget_s, seed, device) -> nn.Module\n  - X_train: FloatTensor (N, 1034) \u2014 first 1024 dims are Morgan fingerprint bits (r=2),\n             last 10 dims are standardized RDKit physicochemical descriptors\n             (MolWt, LogP, TPSA, HBD, HBA, RotBonds, AromRings, HeavyAtoms, FracCSP3, Rings)\n  - y_train: FloatTensor (N,) with binary labels {0.0, 1.0} (1 = crosses blood-brain barrier)\n  - returned model maps X (B, 1034) -> logits (B,) or (B, 1)\n  - training must finish within budget_s seconds of wall clock\n\"\"\"\nimport time\n\nimport torch\nimport torch.nn as nn\nimport torch.nn.functional as F\n\nHIDDEN, BATCH, LR, EPOCHS = 128, 64, 1e-3, 40\nEPS = 0.1\nHOLDOUT_FRAC = 0.1\nTEMP_STEPS, TEMP_LR = 200, 0.1\n\n\nclass BBBPNet(nn.Module):\n    def __init__(self, in_dim):\n        super().__init__()\n        self.net = nn.Sequential(\n            nn.Linear(in_dim, HIDDEN),\n            nn.ReLU(),\n            nn.Linear(HIDDEN, 1),\n        )\n\n    def forward(self, x):\n        return self.net(x).squeeze(-1)\n\n\ndef train(X_train, y_train, budget_s, seed, device):\n    t0 = time.time()\n    torch.manual_seed(seed)\n    X = X_train.to(device)\n    y = y_train.to(device)\n\n    # Reserve ~10% of molecules as a holdout for temperature fitting.\n    n = X.shape[0]\n    n_hold = min(max(1, int(round(HOLDOUT_FRAC * n))), n - 1)\n    split = torch.randperm(n, device=device)\n    hold_idx, tr_idx = split[:n_hold], split[n_hold:]\n    X_h, y_h = X[hold_idx], y[hold_idx]\n    X_tr, y_tr = X[tr_idx], y[tr_idx]\n\n    model = BBBPNet(X.shape[1]).to(device)\n    opt = torch.optim.AdamW(model.parameters(), lr=LR)\n    n_tr = X_tr.shape[0]\n    model.train()\n    for _ in range(EPOCHS):\n        if time.time() - t0 >= budget_s - 0.5:\n            break\n        perm = torch.randperm(n_tr, device=device)\n        for i in range(0, n_tr, BATCH):\n            if time.time() - t0 >= budget_s - 0.5:\n                break\n            idx = perm[i : i + BATCH]\n            y_smooth = y_tr[idx] * (1.0 - EPS) + EPS / 2.0\n            loss = F.binary_cross_entropy_with_logits(model(X_tr[idx]), y_smooth)\n            opt.zero_grad(set_to_none=True)\n            loss.backward()\n            opt.step()\n\n    # Fit one temperature scalar minimizing BCE on the holdout, then fold it\n    # into the final linear layer (logits / T == (W/T) x + b/T).\n    if n_hold > 0:\n        model.eval()\n        with torch.no_grad():\n            z_h = model(X_h)\n        log_t = torch.zeros((), device=device, requires_grad=True)\n        opt_t = torch.optim.Adam([log_t], lr=TEMP_LR)\n        for _ in range(TEMP_STEPS):\n            if time.time() - t0 >= budget_s - 0.5:\n                break\n            loss = F.binary_cross_entropy_with_logits(z_h / torch.exp(log_t), y_h)\n            opt_t.zero_grad(set_to_none=True)\n            loss.backward()\n            opt_t.step()\n        with torch.no_grad():\n            temp = torch.exp(log_t).item()\n            final = model.net[2]\n            final.weight.div_(temp)\n            final.bias.div_(temp)\n    return model\n",
+   "snapshot": "im-01M956XY8X44RCRPHBEC9FH3XM",
+   "runs": [
+    {
+     "seed": 0,
+     "ok": true,
+     "train_s": 3.64,
+     "val": 0.4499051868915558,
+     "val_auc": 0.8612587412587414,
+     "test": 0.2296198159456253,
+     "test_auc": NaN,
+     "params": 132609,
+     "device": "cuda"
+    },
+    {
+     "seed": 1,
+     "ok": true,
+     "train_s": 2.96,
+     "val": 0.43773823976516724,
+     "val_auc": 0.8734731934731935,
+     "test": 0.35053905844688416,
+     "test_auc": NaN,
+     "params": 132609,
+     "device": "cuda"
+    },
+    {
+     "seed": 2,
+     "ok": true,
+     "train_s": 3.1,
+     "val": 0.411528080701828,
+     "val_auc": 0.8765501165501167,
+     "test": 0.2490795999765396,
+     "test_auc": NaN,
+     "params": 132609,
+     "device": "cuda"
+    },
+    {
+     "seed": 3,
+     "ok": true,
+     "train_s": 3.25,
+     "val": 0.3977176249027252,
+     "val_auc": 0.8886247086247087,
+     "test": 0.29766035079956055,
+     "test_auc": NaN,
+     "params": 132609,
+     "device": "cuda"
+    }
+   ],
+   "status": "rejected",
+   "fails": 0,
+   "depth": 2,
+   "gate": {
+    "p": 0.12834091540931392,
+    "t": -1.6522396925514722,
+    "delta": -0.038504742085933685,
+    "promote": false
+   },
+   "val_mean": 0.42422228306531906,
+   "val_sd": 0.023846259751591443
+  },
+  "n8": {
+   "id": "n8",
+   "name": "Dango",
+   "parent": "n2",
+   "title": "Late-epoch weight averaging (SWA)",
+   "hypothesis": "Average the model's parameters over the last quarter of training steps of a single full-budget run and return the averaged model, because trajectory (weight-space) averaging converges to a flatter minimum with lower-variance, better-calibrated logits \u2014 a mechanism distinct from the rejected budget-split logit ensemble.",
+   "code": "\"\"\"Editable research surface for MoleculeNet BBBP (Blood-Brain Barrier Penetration).\n\nContract: train(X_train, y_train, budget_s, seed, device) -> nn.Module\n  - X_train: FloatTensor (N, 1034) \u2014 first 1024 dims are Morgan fingerprint bits (r=2),\n             last 10 dims are standardized RDKit physicochemical descriptors\n             (MolWt, LogP, TPSA, HBD, HBA, RotBonds, AromRings, HeavyAtoms, FracCSP3, Rings)\n  - y_train: FloatTensor (N,) with binary labels {0.0, 1.0} (1 = crosses blood-brain barrier)\n  - returned model maps X (B, 1034) -> logits (B,) or (B, 1)\n  - training must finish within budget_s seconds of wall clock\n\"\"\"\nimport time\n\nimport torch\nimport torch.nn as nn\nimport torch.nn.functional as F\n\nHIDDEN, BATCH, LR, EPOCHS = 128, 64, 1e-3, 40\nEPS = 0.1\n\n\nclass BBBPNet(nn.Module):\n    def __init__(self, in_dim):\n        super().__init__()\n        self.net = nn.Sequential(\n            nn.Linear(in_dim, HIDDEN),\n            nn.ReLU(),\n            nn.Linear(HIDDEN, 1),\n        )\n\n    def forward(self, x):\n        return self.net(x).squeeze(-1)\n\n\ndef train(X_train, y_train, budget_s, seed, device):\n    t0 = time.time()\n    torch.manual_seed(seed)\n    X = X_train.to(device)\n    y = y_train.to(device)\n    model = BBBPNet(X.shape[1]).to(device)\n    opt = torch.optim.AdamW(model.parameters(), lr=LR)\n    n = X.shape[0]\n    # SWA: average parameters over the last quarter of the single full-budget run.\n    # Training ends at whichever cap binds first (epoch cap or time budget), so\n    # averaging starts at the last quarter of either regime.\n    swa_epoch_start = EPOCHS - max(1, EPOCHS // 4)\n    swa_time_start = 0.75 * (budget_s - 0.5)\n    swa_state, swa_count = None, 0\n    model.train()\n    for epoch in range(EPOCHS):\n        if time.time() - t0 >= budget_s - 0.5:\n            break\n        perm = torch.randperm(n, device=device)\n        for i in range(0, n, BATCH):\n            if time.time() - t0 >= budget_s - 0.5:\n                break\n            idx = perm[i : i + BATCH]\n            y_smooth = y[idx] * (1.0 - EPS) + EPS / 2.0\n            loss = F.binary_cross_entropy_with_logits(model(X[idx]), y_smooth)\n            opt.zero_grad(set_to_none=True)\n            loss.backward()\n            opt.step()\n            # Late-epoch weight averaging: running mean of parameters (no BN, so\n            # no buffer statistics need updating).\n            if epoch >= swa_epoch_start or time.time() - t0 >= swa_time_start:\n                with torch.no_grad():\n                    if swa_state is None:\n                        swa_state = [p.detach().clone() for p in model.parameters()]\n                        swa_count = 1\n                    else:\n                        swa_count += 1\n                        c = 1.0 / swa_count\n                        for s, p in zip(swa_state, model.parameters()):\n                            s.mul_(1.0 - c).add_(p.detach(), alpha=c)\n    if swa_state is not None:\n        with torch.no_grad():\n            for p, s in zip(model.parameters(), swa_state):\n                p.copy_(s)\n    return model\n",
+   "snapshot": "im-01M956Y1AM66NDAZMHBEE1YX2Z",
+   "runs": [
+    {
+     "seed": 0,
+     "ok": true,
+     "train_s": 3.37,
+     "val": 0.4241549074649811,
+     "val_auc": 0.8722144522144523,
+     "test": 0.24735258519649506,
+     "test_auc": NaN,
+     "params": 132609,
+     "device": "cuda"
+    },
+    {
+     "seed": 1,
+     "ok": true,
+     "train_s": 3.31,
+     "val": 0.44970253109931946,
+     "val_auc": 0.8581818181818182,
+     "test": 0.25331491231918335,
+     "test_auc": NaN,
+     "params": 132609,
+     "device": "cuda"
+    },
+    {
+     "seed": 2,
+     "ok": true,
+     "train_s": 2.95,
+     "val": 0.42698660492897034,
+     "val_auc": 0.8694172494172494,
+     "test": 0.24898362159729004,
+     "test_auc": NaN,
+     "params": 132609,
+     "device": "cuda"
+    },
+    {
+     "seed": 3,
+     "ok": true,
+     "train_s": 3.01,
+     "val": 0.4254274368286133,
+     "val_auc": 0.8719813519813521,
+     "test": 0.25405728816986084,
+     "test_auc": NaN,
+     "params": 132609,
+     "device": "cuda"
+    }
+   ],
+   "status": "rejected",
+   "fails": 0,
+   "depth": 2,
+   "gate": {
+    "p": 0.17376910408021073,
+    "t": -1.4891513644703025,
+    "delta": -0.031159155070781708,
+    "promote": false
+   },
+   "val_mean": 0.43156787008047104,
+   "val_sd": 0.012145106777574625
+  },
+  "n9": {
+   "id": "n9",
+   "name": "Waffle",
+   "parent": "n2",
+   "title": "Wider hidden layer",
+   "hypothesis": "Increase HIDDEN from 128 to 512 because 1024 sparse Morgan bits plus 10 descriptors likely need more parallel feature detectors to represent transferable substructure combinations, and the kept label smoothing already suppresses the overconfidence that the extra capacity would otherwise introduce.",
+   "code": "\"\"\"Editable research surface for MoleculeNet BBBP (Blood-Brain Barrier Penetration).\n\nContract: train(X_train, y_train, budget_s, seed, device) -> nn.Module\n  - X_train: FloatTensor (N, 1034) \u2014 first 1024 dims are Morgan fingerprint bits (r=2),\n             last 10 dims are standardized RDKit physicochemical descriptors\n             (MolWt, LogP, TPSA, HBD, HBA, RotBonds, AromRings, HeavyAtoms, FracCSP3, Rings)\n  - y_train: FloatTensor (N,) with binary labels {0.0, 1.0} (1 = crosses blood-brain barrier)\n  - returned model maps X (B, 1034) -> logits (B,) or (B, 1)\n  - training must finish within budget_s seconds of wall clock\n\"\"\"\nimport time\n\nimport torch\nimport torch.nn as nn\nimport torch.nn.functional as F\n\nHIDDEN, BATCH, LR, EPOCHS = 512, 64, 1e-3, 40\nEPS = 0.1\n\n\nclass BBBPNet(nn.Module):\n    def __init__(self, in_dim):\n        super().__init__()\n        self.net = nn.Sequential(\n            nn.Linear(in_dim, HIDDEN),\n            nn.ReLU(),\n            nn.Linear(HIDDEN, 1),\n        )\n\n    def forward(self, x):\n        return self.net(x).squeeze(-1)\n\n\ndef train(X_train, y_train, budget_s, seed, device):\n    t0 = time.time()\n    torch.manual_seed(seed)\n    X = X_train.to(device)\n    y = y_train.to(device)\n    model = BBBPNet(X.shape[1]).to(device)\n    opt = torch.optim.AdamW(model.parameters(), lr=LR)\n    n = X.shape[0]\n    model.train()\n    for _ in range(EPOCHS):\n        if time.time() - t0 >= budget_s - 0.5:\n            break\n        perm = torch.randperm(n, device=device)\n        for i in range(0, n, BATCH):\n            if time.time() - t0 >= budget_s - 0.5:\n                break\n            idx = perm[i : i + BATCH]\n            y_smooth = y[idx] * (1.0 - EPS) + EPS / 2.0\n            loss = F.binary_cross_entropy_with_logits(model(X[idx]), y_smooth)\n            opt.zero_grad(set_to_none=True)\n            loss.backward()\n            opt.step()\n    return model\n",
+   "snapshot": "im-01M956ZVRBDS9633PT5MVHKEP5",
+   "runs": [
+    {
+     "seed": 0,
+     "ok": true,
+     "train_s": 3.32,
+     "val": 0.41042542457580566,
+     "val_auc": 0.8798601398601399,
+     "test": 0.21096770465373993,
+     "test_auc": NaN,
+     "params": 530433,
+     "device": "cuda"
+    },
+    {
+     "seed": 1,
+     "ok": true,
+     "train_s": 3.31,
+     "val": 0.4159528911113739,
+     "val_auc": 0.8765034965034965,
+     "test": 0.19570326805114746,
+     "test_auc": NaN,
+     "params": 530433,
+     "device": "cuda"
+    },
+    {
+     "seed": 2,
+     "ok": true,
+     "train_s": 3.13,
+     "val": 0.4040629267692566,
+     "val_auc": 0.8788811188811189,
+     "test": 0.23031866550445557,
+     "test_auc": NaN,
+     "params": 530433,
+     "device": "cuda"
+    },
+    {
+     "seed": 3,
+     "ok": true,
+     "train_s": 3.29,
+     "val": 0.38573017716407776,
+     "val_auc": 0.8882517482517482,
+     "test": 0.21569448709487915,
+     "test_auc": NaN,
+     "params": 530433,
+     "device": "cuda"
+    }
+   ],
+   "status": "rejected",
+   "fails": 0,
+   "depth": 2,
+   "gate": {
+    "p": 0.09070532800918138,
+    "t": -2.784701767855277,
+    "delta": -0.05868417024612427,
+    "promote": false
+   },
+   "val_mean": 0.4040428549051285,
+   "val_sd": 0.01313951707588511
+  },
+  "n10": {
+   "id": "n10",
+   "name": "Pebble",
+   "parent": "n2",
+   "title": "Hidden-unit dropout regularization",
+   "hypothesis": "Insert nn.Dropout(p=0.5) between the hidden layer and the output head during training only, because regularizing co-adapted hidden feature pairs (a materially different site than the rejected input bit-dropout, which was the near-significant best mean) should force redundant, distributed substructure representations that transfer better to unseen scaffolds.",
+   "code": "\"\"\"Editable research surface for MoleculeNet BBBP (Blood-Brain Barrier Penetration).\n\nContract: train(X_train, y_train, budget_s, seed, device) -> nn.Module\n  - X_train: FloatTensor (N, 1034) \u2014 first 1024 dims are Morgan fingerprint bits (r=2),\n             last 10 dims are standardized RDKit physicochemical descriptors\n             (MolWt, LogP, TPSA, HBD, HBA, RotBonds, AromRings, HeavyAtoms, FracCSP3, Rings)\n  - y_train: FloatTensor (N,) with binary labels {0.0, 1.0} (1 = crosses blood-brain barrier)\n  - returned model maps X (B, 1034) -> logits (B,) or (B, 1)\n  - training must finish within budget_s seconds of wall clock\n\"\"\"\nimport time\n\nimport torch\nimport torch.nn as nn\nimport torch.nn.functional as F\n\nHIDDEN, BATCH, LR, EPOCHS = 128, 64, 1e-3, 40\nEPS = 0.1\n\n\nclass BBBPNet(nn.Module):\n    def __init__(self, in_dim):\n        super().__init__()\n        self.net = nn.Sequential(\n            nn.Linear(in_dim, HIDDEN),\n            nn.ReLU(),\n            nn.Dropout(p=0.5),\n            nn.Linear(HIDDEN, 1),\n        )\n\n    def forward(self, x):\n        return self.net(x).squeeze(-1)\n\n\ndef train(X_train, y_train, budget_s, seed, device):\n    t0 = time.time()\n    torch.manual_seed(seed)\n    X = X_train.to(device)\n    y = y_train.to(device)\n    model = BBBPNet(X.shape[1]).to(device)\n    opt = torch.optim.AdamW(model.parameters(), lr=LR)\n    n = X.shape[0]\n    model.train()\n    for _ in range(EPOCHS):\n        if time.time() - t0 >= budget_s - 0.5:\n            break\n        perm = torch.randperm(n, device=device)\n        for i in range(0, n, BATCH):\n            if time.time() - t0 >= budget_s - 0.5:\n                break\n            idx = perm[i : i + BATCH]\n            y_smooth = y[idx] * (1.0 - EPS) + EPS / 2.0\n            loss = F.binary_cross_entropy_with_logits(model(X[idx]), y_smooth)\n            opt.zero_grad(set_to_none=True)\n            loss.backward()\n            opt.step()\n    return model\n",
+   "snapshot": "im-01M956ZWWB3R5THWYTK1JF5KW0",
+   "runs": [
+    {
+     "seed": 0,
+     "ok": true,
+     "train_s": 3.63,
+     "val": 0.3891787528991699,
+     "val_auc": 0.8905827505827506,
+     "test": 0.2431434839963913,
+     "test_auc": NaN,
+     "params": 132609,
+     "device": "cuda"
+    },
+    {
+     "seed": 1,
+     "ok": true,
+     "train_s": 3.29,
+     "val": 0.39921650290489197,
+     "val_auc": 0.8854545454545456,
+     "test": 0.23950457572937012,
+     "test_auc": NaN,
+     "params": 132609,
+     "device": "cuda"
+    },
+    {
+     "seed": 2,
+     "ok": true,
+     "train_s": 3.22,
+     "val": 0.38229262828826904,
+     "val_auc": 0.893892773892774,
+     "test": 0.245547354221344,
+     "test_auc": NaN,
+     "params": 132609,
+     "device": "cuda"
+    },
+    {
+     "seed": 3,
+     "ok": true,
+     "train_s": 3.37,
+     "val": 0.3978494107723236,
+     "val_auc": 0.886060606060606,
+     "test": 0.26066115498542786,
+     "test_auc": NaN,
+     "params": 132609,
+     "device": "cuda"
+    }
+   ],
+   "status": "rejected",
+   "fails": 0,
+   "depth": 2,
+   "gate": {
+    "p": 0.08223237857648849,
+    "t": -3.4584189587615017,
+    "delta": -0.07059270143508911,
+    "promote": false
+   },
+   "val_mean": 0.39213432371616364,
+   "val_sd": 0.007924936379775134
+  },
+  "n11": {
+   "id": "n11",
+   "name": "Kiwi",
+   "parent": "n2",
+   "title": "Time-based cosine LR annealing",
+   "hypothesis": "Drive the learning rate with a cosine schedule tied to elapsed wall-clock time so it decays toward zero at the budget deadline (training until the time check trips instead of stopping at 40 epochs), because shrinking late-step gradient noise lets the optimizer settle into a stabler, lower-loss minimum while exploiting the currently unused budget \u2014 an optimization-trajectory mechanism distinct from",
+   "code": "\"\"\"Editable research surface for MoleculeNet BBBP (Blood-Brain Barrier Penetration).\n\nContract: train(X_train, y_train, budget_s, seed, device) -> nn.Module\n  - X_train: FloatTensor (N, 1034) \u2014 first 1024 dims are Morgan fingerprint bits (r=2),\n             last 10 dims are standardized RDKit physicochemical descriptors\n             (MolWt, LogP, TPSA, HBD, HBA, RotBonds, AromRings, HeavyAtoms, FracCSP3, Rings)\n  - y_train: FloatTensor (N,) with binary labels {0.0, 1.0} (1 = crosses blood-brain barrier)\n  - returned model maps X (B, 1034) -> logits (B,) or (B, 1)\n  - training must finish within budget_s seconds of wall clock\n\"\"\"\nimport math\nimport time\n\nimport torch\nimport torch.nn as nn\nimport torch.nn.functional as F\n\nHIDDEN, BATCH, LR = 128, 64, 1e-3\nEPS = 0.1\n\n\nclass BBBPNet(nn.Module):\n    def __init__(self, in_dim):\n        super().__init__()\n        self.net = nn.Sequential(\n            nn.Linear(in_dim, HIDDEN),\n            nn.ReLU(),\n            nn.Linear(HIDDEN, 1),\n        )\n\n    def forward(self, x):\n        return self.net(x).squeeze(-1)\n\n\ndef train(X_train, y_train, budget_s, seed, device):\n    t0 = time.time()\n    torch.manual_seed(seed)\n    X = X_train.to(device)\n    y = y_train.to(device)\n    model = BBBPNet(X.shape[1]).to(device)\n    opt = torch.optim.AdamW(model.parameters(), lr=LR)\n    n = X.shape[0]\n    deadline = budget_s - 0.5\n    model.train()\n    while True:\n        if time.time() - t0 >= deadline:\n            break\n        perm = torch.randperm(n, device=device)\n        for i in range(0, n, BATCH):\n            if time.time() - t0 >= deadline:\n                break\n            progress = min((time.time() - t0) / deadline, 1.0)\n            lr = LR * 0.5 * (1.0 + math.cos(math.pi * progress))\n            for group in opt.param_groups:\n                group[\"lr\"] = lr\n            idx = perm[i : i + BATCH]\n            y_smooth = y[idx] * (1.0 - EPS) + EPS / 2.0\n            loss = F.binary_cross_entropy_with_logits(model(X[idx]), y_smooth)\n            opt.zero_grad(set_to_none=True)\n            loss.backward()\n            opt.step()\n    return model\n",
+   "snapshot": "im-01M956ZX6C5343T2J2ZC79NSZF",
+   "runs": [
+    {
+     "seed": 0,
+     "ok": true,
+     "train_s": 14.5,
+     "val": 0.4475158751010895,
+     "val_auc": 0.8572960372960373,
+     "test": 0.23196813464164734,
+     "test_auc": NaN,
+     "params": 132609,
+     "device": "cuda"
+    },
+    {
+     "seed": 1,
+     "ok": true,
+     "train_s": 14.5,
+     "val": 0.47076207399368286,
+     "val_auc": 0.8485314685314684,
+     "test": 0.24157525599002838,
+     "test_auc": NaN,
+     "params": 132609,
+     "device": "cuda"
+    },
+    {
+     "seed": 2,
+     "ok": true,
+     "train_s": 14.5,
+     "val": 0.4305379390716553,
+     "val_auc": 0.8631701631701633,
+     "test": 0.23705695569515228,
+     "test_auc": NaN,
+     "params": 132609,
+     "device": "cuda"
+    },
+    {
+     "seed": 3,
+     "ok": true,
+     "train_s": 14.5,
+     "val": 0.459062784910202,
+     "val_auc": 0.8558508158508158,
+     "test": 0.23691515624523163,
+     "test_auc": NaN,
+     "params": 132609,
+     "device": "cuda"
+    }
+   ],
+   "status": "rejected",
+   "fails": 0,
+   "depth": 2,
+   "gate": {
+    "p": 0.3441583818846864,
+    "t": -0.49384450092022963,
+    "delta": -0.010757356882095337,
+    "promote": false
+   },
+   "val_mean": 0.4519696682691574,
+   "val_sd": 0.01715247413229974
+  },
+  "n12": {
+   "id": "n12",
+   "name": "Noodle",
+   "parent": "n2",
+   "title": "Mixup input-target interpolation",
+   "hypothesis": "During training, replace each minibatch with mixup pairs (x_mix = lambda*x_i + (1-lambda)*x_j, same for targets, alpha=0.2), because forcing the model to behave linearly between molecules smooths the decision function and reduces prediction variance on scaffold-shifted compounds \u2014 a convex-combination augmentation mechanism distinct from the rejected per-bit dropout.",
+   "code": "\"\"\"Editable research surface for MoleculeNet BBBP (Blood-Brain Barrier Penetration).\n\nContract: train(X_train, y_train, budget_s, seed, device) -> nn.Module\n  - X_train: FloatTensor (N, 1034) \u2014 first 1024 dims are Morgan fingerprint bits (r=2),\n             last 10 dims are standardized RDKit physicochemical descriptors\n             (MolWt, LogP, TPSA, HBD, HBA, RotBonds, AromRings, HeavyAtoms, FracCSP3, Rings)\n  - y_train: FloatTensor (N,) with binary labels {0.0, 1.0} (1 = crosses blood-brain barrier)\n  - returned model maps X (B, 1034) -> logits (B,) or (B, 1)\n  - training must finish within budget_s seconds of wall clock\n\"\"\"\nimport time\n\nimport torch\nimport torch.nn as nn\nimport torch.nn.functional as F\n\nHIDDEN, BATCH, LR, EPOCHS = 128, 64, 1e-3, 40\nEPS = 0.1\nMIXUP_ALPHA = 0.2\n\n\nclass BBBPNet(nn.Module):\n    def __init__(self, in_dim):\n        super().__init__()\n        self.net = nn.Sequential(\n            nn.Linear(in_dim, HIDDEN),\n            nn.ReLU(),\n            nn.Linear(HIDDEN, 1),\n        )\n\n    def forward(self, x):\n        return self.net(x).squeeze(-1)\n\n\ndef train(X_train, y_train, budget_s, seed, device):\n    t0 = time.time()\n    torch.manual_seed(seed)\n    X = X_train.to(device)\n    y = y_train.to(device)\n    model = BBBPNet(X.shape[1]).to(device)\n    opt = torch.optim.AdamW(model.parameters(), lr=LR)\n    n = X.shape[0]\n    beta = torch.distributions.Beta(MIXUP_ALPHA, MIXUP_ALPHA)\n    model.train()\n    for _ in range(EPOCHS):\n        if time.time() - t0 >= budget_s - 0.5:\n            break\n        perm = torch.randperm(n, device=device)\n        for i in range(0, n, BATCH):\n            if time.time() - t0 >= budget_s - 0.5:\n                break\n            idx = perm[i : i + BATCH]\n            # Mixup: interpolate each example with a random partner from the same batch.\n            partner = idx[torch.randperm(idx.shape[0], device=device)]\n            lam = float(beta.sample())\n            x_mix = lam * X[idx] + (1.0 - lam) * X[partner]\n            y_mix = lam * y[idx] + (1.0 - lam) * y[partner]\n            y_smooth = y_mix * (1.0 - EPS) + EPS / 2.0\n            loss = F.binary_cross_entropy_with_logits(model(x_mix), y_smooth)\n            opt.zero_grad(set_to_none=True)\n            loss.backward()\n            opt.step()\n    return model\n",
+   "snapshot": "im-01M956ZYM118JZFGKEYS4EE72J",
+   "runs": [
+    {
+     "seed": 0,
+     "ok": true,
+     "train_s": 3.42,
+     "val": 0.4182601869106293,
+     "val_auc": 0.872960372960373,
+     "test": 0.2864706218242645,
+     "test_auc": NaN,
+     "params": 132609,
+     "device": "cuda"
+    },
+    {
+     "seed": 1,
+     "ok": true,
+     "train_s": 3.48,
+     "val": 0.4261856973171234,
+     "val_auc": 0.8672727272727273,
+     "test": 0.26984721422195435,
+     "test_auc": NaN,
+     "params": 132609,
+     "device": "cuda"
+    },
+    {
+     "seed": 2,
+     "ok": true,
+     "train_s": 3.38,
+     "val": 0.4143826961517334,
+     "val_auc": 0.8751515151515151,
+     "test": 0.2922563850879669,
+     "test_auc": NaN,
+     "params": 132609,
+     "device": "cuda"
+    },
+    {
+     "seed": 3,
+     "ok": true,
+     "train_s": 3.55,
+     "val": 0.43960586190223694,
+     "val_auc": 0.863030303030303,
+     "test": 0.30325520038604736,
+     "test_auc": NaN,
+     "params": 132609,
+     "device": "cuda"
+    }
+   ],
+   "status": "rejected",
+   "fails": 0,
+   "depth": 2,
+   "gate": {
+    "p": 0.14544906118871218,
+    "t": -1.8340469766593754,
+    "delta": -0.03811841458082199,
+    "promote": false
+   },
+   "val_mean": 0.42460861057043076,
+   "val_sd": 0.011139667241870464
+  }
+ },
+ "events": [
+  {
+   "t": 5,
+   "msg": "4 GPU workers ready (network-blocked)",
+   "node": null
+  },
+  {
+   "t": 16,
+   "msg": "root Mochi: val 0.6677\u00b10.030 (n=4)",
+   "node": "n0"
+  },
+  {
+   "t": 16,
+   "msg": "expanding Mochi (val 0.6677\u00b10.030 (n=4), depth 0)",
+   "node": "n0"
+  },
+  {
+   "t": 53,
+   "msg": "  Yuzu promoted [early @2 seeds]: BCE label smoothing | val 0.4627\u00b10.028 (n=2) \u0394=-0.2050 p=0.005",
+   "node": "n2"
+  },
+  {
+   "t": 53,
+   "msg": "  Biscuit promoted [early @2 seeds]: Cosine learning rate decay | val 0.5299\u00b10.011 (n=2) \u0394=-0.1378 p=0.001",
+   "node": "n1"
+  },
+  {
+   "t": 65,
+   "msg": "  Pumpkin promoted [early @3 seeds]: Fingerprint dropout augmentation | val 0.5011\u00b10.022 (n=3) \u0394=-0.1666 p=0.000",
+   "node": "n3"
+  },
+  {
+   "t": 77,
+   "msg": "  Tofu rejected: Budget-split seed ensemble | val 0.6466\u00b10.045 (n=4) \u0394=-0.0210 p=0.235",
+   "node": "n4"
+  },
+  {
+   "t": 77,
+   "msg": "expanding Yuzu (val 0.4627\u00b10.028 (n=2), depth 1)",
+   "node": "n2"
+  },
+  {
+   "t": 117,
+   "msg": "  Miso rejected [futility @2 seeds]: Two-tower descriptor/fingerprint encoder | val 0.4886\u00b10.001 (n=2) \u0394=+0.0258 p=0.790",
+   "node": "n6"
+  },
+  {
+   "t": 133,
+   "msg": "  Peanut rejected: Fingerprint bit-dropout augmentation | val 0.3955\u00b10.011 (n=4) \u0394=-0.0672 p=0.081",
+   "node": "n5"
+  },
+  {
+   "t": 133,
+   "msg": "  Clover rejected: Holdout-fitted temperature scaling | val 0.4242\u00b10.024 (n=4) \u0394=-0.0385 p=0.128",
+   "node": "n7"
+  },
+  {
+   "t": 133,
+   "msg": "  Dango rejected: Late-epoch weight averaging (SWA) | val 0.4316\u00b10.012 (n=4) \u0394=-0.0312 p=0.174",
+   "node": "n8"
+  },
+  {
+   "t": 133,
+   "msg": "  no child of Yuzu passed the gate (1/2) -> roll back",
+   "node": "n2"
+  },
+  {
+   "t": 134,
+   "msg": "expanding Yuzu (val 0.4627\u00b10.028 (n=2), depth 1)",
+   "node": "n2"
+  },
+  {
+   "t": 240,
+   "msg": "  Pebble rejected: Hidden-unit dropout regularization | val 0.3921\u00b10.008 (n=4) \u0394=-0.0706 p=0.082",
+   "node": "n10"
+  },
+  {
+   "t": 240,
+   "msg": "  Waffle rejected: Wider hidden layer | val 0.4040\u00b10.013 (n=4) \u0394=-0.0587 p=0.091",
+   "node": "n9"
+  },
+  {
+   "t": 240,
+   "msg": "  Noodle rejected: Mixup input-target interpolation | val 0.4246\u00b10.011 (n=4) \u0394=-0.0381 p=0.145",
+   "node": "n12"
+  },
+  {
+   "t": 240,
+   "msg": "  Kiwi rejected: Time-based cosine LR annealing | val 0.4520\u00b10.017 (n=4) \u0394=-0.0108 p=0.344",
+   "node": "n11"
+  },
+  {
+   "t": 240,
+   "msg": "  no child of Yuzu passed the gate (2/2) -> roll back",
+   "node": "n2"
+  },
+  {
+   "t": 240,
+   "msg": "champion Yuzu (BCE label smoothing): val 0.4627\u00b10.028 (n=2) after 45 GPU runs",
+   "node": "n2"
+  }
+ ],
+ "t0": 1796545020.3971324,
+ "champion": "n2"
+}

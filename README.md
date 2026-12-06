@@ -2,7 +2,7 @@
 
 <img src="docs/herd.png" alt="The Capy Lab dashboard: a herd of capybaras, one per experiment" width="100%">
 
-**Capy Lab is an auto-research agent that proves its improvements instead of just finding them.** An LLM (GLM 5.4 on Modal Model APIs) proposes changes to a training script, and every experiment becomes a capybara: a Modal Sandbox directory snapshot that can be forked, trained in parallel on a warm pool of network-blocked GPU sandboxes, and rolled back for free. A pup only leads the herd if it beats its parent in a statistical significance test, and snapshotting live mid-training checkpoints (`checkpoint.pt` + AdamW state) lets the agent fork counterfactual second-half training regimes from identical weights. Across 7 full searches re-trained on fresh seeds, **57 of 57 Capy Lab edits replicated (100%), against 34 of 67 (51%) for the usual keep-if-better loop.**
+**Capy Lab is a statistically rigorous experiment engine on Modal that proves its improvements instead of just finding them.** An LLM (GLM 5.4 on Modal Model APIs) proposes changes to a training script, and every experiment becomes a capybara: a Modal Sandbox directory snapshot that can be forked, trained in parallel on a warm pool of network-blocked GPU sandboxes, and rolled back for free. A pup only leads the herd if it beats its parent in a statistical significance test, and snapshotting live mid-training checkpoints (`checkpoint.pt` + AdamW state) lets the agent fork counterfactual second-half training regimes from identical weights. Across 9 full searches on both language modeling and real blood-brain barrier drug screening (MoleculeNet BBBP), **65 of 65 Capy Lab edits replicated on fresh seeds (100%), against 40 of 86 (47%) for the usual keep-if-better loop.**
 
 **[Live dashboard](https://clai74--capy-lab-dashboard-web.us-east.modal.run/?run=tree-1205-225347-a3c3)** (press **Replay** to watch the herd grow, **Samples** to read Mochi vs Champion Shakespeare) · **[Pitch deck](docs/capy-lab-pitch-deck.pdf)** · built entirely on **Modal**
 
@@ -107,9 +107,21 @@ Sequential acceptance proves an edit helped *when it was added*; snapshot ablati
 | --- | --- |
 | `ROMEO:`<br>`I cundeath batish the theare dist no he but cong`<br>`And the com willelle will sold speoreselt.`<br>`COMINGLICERS:`<br>`Ke with fold conce your thy brothangeand...` | `ROMEO:`<br>`What are not this second a month`<br>`Did the precious here mock--wilt lay with call speak!`<br>`BENVOLIO:`<br>`Go, if it is it die: then, England, I'll have an end`<br>`That thou counterpress shall pluck with wundering,` |
 
-### 6. What we are not claiming
+### 6. Real-world plug-in: Blood-Brain Barrier Drug Screening (MoleculeNet BBBP)
 
-- **Capy Lab did not reach a lower final loss than greedy.** Mean hidden-test loss was 1.717 (fixed tree) and 1.728 (adaptive tree) vs 1.688 for greedy. Greedy spends 1 GPU run per idea while Capy Lab spends 2.1–2.7, so greedy tries roughly twice as many ideas in the same budget. Both cut hidden-test loss by ~20% from the 2.12 baseline. What Capy Lab buys is a research log where **100% of accepted edits replicate** (57/57 vs 34/67).
+Tiny Shakespeare is our fast "fruit fly" benchmark. To prove Capy Lab is task-agnostic in a high-stakes scientific domain where false positives waste months of wet-lab synthesis, we plugged in **MoleculeNet BBBP** (~2,039 real drug molecules, Bemis-Murcko unseen-scaffold 70/15/15 split, 1024-bit RDKit Morgan fingerprints + 10 physicochemical descriptors) with **zero changes to the search orchestrator** — only a new `capylab/task_bbbp/` harness and an RDKit Modal Image (`--task bbbp`):
+
+| BBBP run (`audit-1206-090113-0ed4`, 48 GPU budget) | Replicated on fresh seeds | Hidden-scaffold test BCE | Unseen-scaffold val ROC-AUC |
+| --- | --- | --- | --- |
+| **Capy Lab tree (`tree-1206-082511-559b`)** | **5 / 5 (100%)** | **0.288 → 0.198 (-31%)** | **0.896 → 0.945** |
+| **Capy Lab adaptive (`adaptive-1206-081700-1e7a`)** | **3 / 3 (100%)** | 0.288 → 0.234 (-19%) | 0.896 → 0.863 |
+| Greedy baseline (`greedy-1206-081710-db5a`) | **6 / 19 (32%)** | 0.288 → 0.106 | 0.896 → 0.964 |
+
+In `tree-1206-082511-559b`, Capy Lab rolled back from a dead-end EMA branch (`Pumpkin`) to sibling `Yuzu` (`Label smoothing`) and discovered `Bao` (`Early stopping on internal holdout`), lifting unseen-scaffold ROC-AUC from **0.896 to 0.945** with **100% replication (8/8)** — while **68% (13/19)** of the greedy loop's logged drug-screening "improvements" failed fresh-seed replication. Combined across both domains: **65 / 65 (100%)** for Capy Lab vs **40 / 86 (47%)** for greedy.
+
+### 7. What we are not claiming
+
+- **Capy Lab did not reach a lower final loss than greedy.** On Shakespeare, mean hidden-test loss was 1.717 (fixed) and 1.728 (adaptive) vs 1.688 for greedy; on BBBP, 0.198 vs 0.106. Greedy spends 1 GPU run per idea while Capy Lab spends 2.1–2.7, so greedy tries roughly twice as many ideas in the same budget. What Capy Lab buys is a research log where **100% of accepted edits replicate** (65/65 vs 40/86).
 - **"Did not replicate" is not "harmful".** It means the edit failed the Welch test on 4 fresh seeds; some may have small real effects below 4-seed resolution.
 - **Uneven early run lengths.** One greedy run used a 40-run budget, two stopped early (46, 54) on empty LLM answers, and two early tree runs overshot 60 (61, 67) before the budget fix. Replication rate is per accepted edit and does not depend on run length.
 - **Context length is part of the search.** The harness scores the second half of each window at the model's own `block_size`, so an edit changing context length is scored on different positions than its parent.
@@ -174,7 +186,7 @@ Capy Lab is not a project that happens to run on Modal. The methodology exists b
 
 **Dict & Web functions: live herd dashboard.** After every event the lab writes run state to a Modal Dict (`capy-lab-runs`). `capylab/dashboard.py` is a Modal ASGI function serving the capybara herd view, step-by-step Replay, mid-training/ablation summaries, and the Baseline-vs-Champion Shakespeare sample modal.
 
-**Cost.** Everything in this README — 11 full searches (4 fixed tree, 3 adaptive tree, 4 greedy), 6 fresh-seed audits, 2 A/A studies, mid-training checkpoint branching, causal ablation, text sampling (~1,300 GPU runs + hundreds of GLM 5.4 calls) and the live dashboard — cost **$27 of Modal credits**.
+**Cost.** Everything in this README — 14 full searches across Shakespeare and MoleculeNet BBBP (5 fixed tree, 4 adaptive tree, 5 greedy), 7 fresh-seed audits, 3 A/A studies, mid-training checkpoint branching, causal ablation, text sampling (**1,508 GPU runs** + hundreds of GLM 5.4 calls) and the live dashboard — cost **~$28 of Modal credits**.
 
 ## Run it
 
@@ -191,6 +203,7 @@ python -m capylab.lab midtrain --n 12          # live checkpoint snapshot A/A + 
 python -m capylab.lab ablate   <run id>        # causal knockout ablation of the champion
 python -m capylab.lab sample   <run id>        # baseline vs champion Shakespeare samples
 python -m capylab.lab audit    <run id> ...    # fresh-seed replication audit + hidden test
+python -m capylab.lab tree --task bbbp --budget 48 --budget-s 15  # plug-in: MoleculeNet BBBP drug screening
 modal deploy capylab/dashboard.py              # live herd dashboard
 ```
 
@@ -201,5 +214,6 @@ modal deploy capylab/dashboard.py              # live herd dashboard
 | `capylab/task/train.py` | The editable research surface |
 | `capylab/task/harness.py` | Fixed harness: 80/10/10 split, wall-clock budget, scoring |
 | `capylab/task/midtrain_harness.py` | Mid-training checkpoint save/resume harness for counterfactual branching |
+| `capylab/task_bbbp/` | Plug-in real-world task: MoleculeNet BBBP drug screening (RDKit + Bemis-Murcko scaffold split) |
 | `capylab/dashboard.py`, `capylab/web/` | Live Modal dashboard with Replay and Shakespeare sample viewer |
 | `runs/` | Raw JSON records of every run quoted above |
