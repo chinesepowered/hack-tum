@@ -4,7 +4,7 @@
 
 **Capy Lab is an auto-research agent that proves its improvements instead of just finding them.** An LLM proposes changes to a training script, and every experiment becomes a capybara: a Modal Sandbox snapshot that can be forked, trained on GPUs across several seeds, and rolled back. A pup only leads the herd if it beats its parent in a significance test, so the research log contains findings rather than lucky seeds. When we re-ran every accepted edit on fresh seeds, **34 of 34 Capy Lab edits replicated, against 34 of 67 for the usual keep-if-better loop.**
 
-**[Live dashboard](https://clai74--capy-lab-dashboard-web.us-east.modal.run/?run=tree-1205-225347-a3c3)** (press Replay to watch the herd grow) · built entirely on **Modal**
+**[Live dashboard](https://clai74--capy-lab-dashboard-web.us-east.modal.run/?run=tree-1205-225347-a3c3)** (press Replay to watch the herd grow) · **[Pitch deck](docs/capy-lab-pitch-deck.pdf)** · built entirely on **Modal**
 
 ## The problem
 
