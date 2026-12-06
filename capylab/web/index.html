@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Capy Lab</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root { --bg:#f6efe2; --ink:#3b2a1e; --mut:#8a7462; --card:#fffaf0; --line:#d9c7ac; --capy:#b07a4a; --ok:#5a9a55; --no:#b9ada0; --bad:#c9624f; --run:#e2a23b; --water:#bfe0d8; }
+  * { box-sizing:border-box }
+  body { margin:0; font:14px/1.45 ui-rounded,"SF Pro Rounded","Nunito",system-ui,sans-serif; background:var(--bg); color:var(--ink) }
+  header { display:flex; align-items:center; gap:14px; padding:12px 20px; border-bottom:2px solid var(--line); background:var(--card) }
+  header h1 { margin:0; font-size:22px } header small { color:var(--mut) }
+  button { font:inherit; font-weight:700; padding:5px 12px; border:2px solid var(--line); border-radius:10px; background:var(--ok); color:#fff; cursor:pointer }
+  select { font:inherit; padding:5px 8px; border:2px solid var(--line); border-radius:10px; background:#fff; color:var(--ink) }
+  .stats { margin-left:auto; display:flex; gap:10px }
+  .pill { white-space:nowrap; background:#fff; border:2px solid var(--line); border-radius:999px; padding:3px 12px } .pill b { font-size:15px }
+  main { display:grid; grid-template-columns:1fr 380px; height:calc(100vh - 62px) }
+  #pond { overflow:auto; position:relative; background:linear-gradient(#f6efe2 70%, var(--water)) }
+  svg text { font:12px ui-rounded,system-ui,sans-serif; fill:var(--ink) }
+  .edge { fill:none; stroke:var(--line); stroke-width:3 } .edge.win { stroke:var(--ok); stroke-width:4 }
+  .node { cursor:pointer } .node:hover .body { stroke:var(--ink); stroke-width:2 }
+  .ring { fill:none; stroke:none } .node.sel .ring { stroke:var(--ink); stroke-width:2; stroke-dasharray:4 3; fill:none }
+  .running { animation:bob 1s ease-in-out infinite } @keyframes bob { 50% { transform:translateY(-5px) } }
+  aside { border-left:2px solid var(--line); background:var(--card); display:flex; flex-direction:column; min-height:0 }
+  #detail { padding:14px 16px; border-bottom:2px solid var(--line); overflow:auto; flex:1 1 55% }
+  #detail h2 { margin:0 0 2px; font-size:17px } .tag { display:inline-block; border-radius:8px; padding:1px 8px; color:#fff; font-size:12px }
+  table { border-collapse:collapse; width:100%; margin:8px 0 } td,th { text-align:right; padding:2px 6px; border-bottom:1px solid var(--line) } th { color:var(--mut); font-weight:600 }
+  pre { background:#fff; border:1px solid var(--line); border-radius:8px; padding:8px; overflow:auto; max-height:260px; font-size:11px }
+  #log { padding:10px 16px; overflow:auto; flex:1 1 45%; font-size:12px; color:var(--mut) } #log div { padding:1px 0 } #log b { color:var(--ink) }
+  .legend { position:sticky; left:12px; top:10px; display:inline-flex; gap:12px; background:#fffaf0cc; border:2px solid var(--line); border-radius:12px; padding:4px 12px; margin:10px }
+  .dot { display:inline-block; width:10px; height:10px; border-radius:50%; margin-right:4px }
+</style>
+</head>
+<body>
+<header>
+  <svg width="46" height="38" viewBox="-36 -36 72 62" id="logo"></svg>
+  <div><h1>Capy Lab</h1><small>every capybara is a sandbox snapshot · pups fork from their parent · only significant ones lead the herd</small></div>
+  <select id="runs"></select>
+  <button id="replay">&#9654; Replay</button>
+  <div class="stats" id="stats"></div>
+</header>
+<main>
+  <div id="pond">
+    <div class="legend">
+      <span><i class="dot" style="background:var(--ok)"></i>promoted</span><span><i class="dot" style="background:var(--no)"></i>rejected (not significant)</span>
+      <span><i class="dot" style="background:var(--bad)"></i>crashed / screened out</span><span><i class="dot" style="background:var(--run)"></i>training</span><span><i class="dot" style="background:#f39a2b"></i>orange on head = champion</span>
+    </div>
+    <svg id="tree"></svg>
+  </div>
+  <aside><div id="detail">Pick a capybara.</div><div id="log"></div></aside>
+</main>
+<script>
+const COL = {promoted:'var(--ok)', rejected:'var(--no)', crashed:'var(--bad)', screened_out:'var(--bad)', running:'var(--run)', new:'var(--run)'};
+const esc = s => String(s ?? '').replace(/[&<>]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
+function capy(status, champ) {
+  const live = status === 'running' || status === 'new', asleep = !live && status !== 'promoted';
+  const fur = status === 'promoted' ? '#b07a4a' : live ? '#cf9a63' : status === 'rejected' ? '#c9bcae' : '#c4a69c';
+  const dark = status === 'promoted' ? '#8f5f38' : live ? '#a97a48' : status === 'rejected' ? '#b0a394' : '#a88a80';
+  return `<g class="${live ? 'running' : ''}"><g transform="translate(-33,-27) scale(.22)">
+    <rect x="62" y="150" width="30" height="52" rx="14" fill="${dark}"/><rect x="170" y="150" width="30" height="52" rx="14" fill="${dark}"/>
+    <ellipse class="body" cx="128" cy="130" rx="108" ry="68" fill="${fur}"/>
+    <rect x="92" y="156" width="30" height="50" rx="14" fill="${fur}"/><rect x="198" y="152" width="30" height="54" rx="14" fill="${fur}"/>
+    <rect class="body" x="158" y="34" width="122" height="104" rx="46" fill="${fur}"/>
+    <ellipse cx="180" cy="38" rx="15" ry="12" fill="${dark}"/><ellipse cx="228" cy="32" rx="15" ry="12" fill="${fur}"/><ellipse cx="228" cy="35" rx="8" ry="6" fill="#6e452a"/>
+    ${asleep ? '<path d="M222 76 q9 7 18 0" stroke="#3b2a1e" stroke-width="6" fill="none" stroke-linecap="round"/>'
+             : '<ellipse cx="231" cy="74" rx="7" ry="8" fill="#3b2a1e"/><circle cx="233.5" cy="71" r="2.4" fill="#fff"/>'}
+    <ellipse cx="212" cy="98" rx="13" ry="8" fill="#e8907a" opacity=".55"/><ellipse cx="270" cy="92" rx="9" ry="7" fill="#3b2a1e"/>
+    ${champ ? '<circle cx="212" cy="14" r="24" fill="#f39a2b"/><path d="M212 -10 q10 -14 22 -6 q-8 12 -22 6z" fill="#5a9a55"/>' : ''}
+    ${status === 'crashed' ? '<path d="M40 30 l18 22 l22 -27 l5 36 l32 0 l-27 18 l18 27 l-32 -9 l-18 27 l-5 -36 l-32 -9 l27 -18 z" fill="#c9624f"/>' : ''}
+    ${asleep && status !== 'crashed' ? '<text x="262" y="34" style="font-size:40px;font-weight:800;fill:#8a7462">z</text>' : ''}
+  </g></g>`;
+}
+document.getElementById('logo').innerHTML = capy('promoted', true);
+let run = null, sel = null, cur = null, full = null, rp = -1, timer = null;
+async function loadRuns() {
+  const rs = await (await fetch('api/runs')).json(), el = document.getElementById('runs');
+  const keep = cur || new URLSearchParams(location.search).get('run');
+  el.innerHTML = rs.map(r => `<option value="${r.run_id}">${r.mode} · ${r.run_id} · ${r.status}</option>`).join('');
+  cur = rs.some(r => r.run_id === keep) ? keep : (rs.find(r => r.mode === 'tree') || rs[0] || {}).run_id;
+  el.value = cur;
+}
+document.getElementById('runs').onchange = e => { stopReplay(); cur = e.target.value; sel = null; tick(); };
+// Replay: rebuild the herd as it was after the first i events of the run log.
+function at(i) {
+  const st = {};
+  for (const e of full.events.slice(0, i + 1)) {
+    if (e.msg.startsWith('expanding')) Object.values(full.nodes).forEach(n => { if (n.parent === e.node) st[n.id] ??= 'running'; });
+    else if (e.node && !/passed the gate|^champion/.test(e.msg)) st[e.node] = full.nodes[e.node].status;
+  }
+  const nodes = {};
+  for (const n of Object.values(full.nodes)) if (st[n.id])
+    nodes[n.id] = st[n.id] === 'running' ? {...n, status:'running', runs:[], gate:null, val_mean:null} : {...n};
+  return {...full, nodes, champion:undefined, events:full.events.slice(0, i + 1),
+          gpu_runs:Object.values(nodes).reduce((a, n) => a + n.runs.length, 0)};
+}
+function stopReplay() { clearInterval(timer); rp = -1; if (full) run = full; document.getElementById('replay').innerHTML = '&#9654; Replay'; }
+function replay() {
+  if (rp >= 0) { stopReplay(); sel = null; return draw(); }
+  if (!full) return;
+  layout(full.nodes); rp = 0; document.getElementById('replay').innerHTML = '&#9632; Stop';
+  const step = () => {
+    if (rp >= full.events.length) { stopReplay(); sel = null; return draw(); }
+    run = at(rp); const e = full.events[rp]; sel = run.nodes[e.node] ? e.node : null; rp++; draw();
+  };
+  step(); timer = setInterval(step, +new URLSearchParams(location.search).get('speed') || 1100);
+}
+document.getElementById('replay').onclick = replay;
+function two(t) {  // wrap a title onto at most two short lines
+  const out = ['']; for (const w of t.split(' ')) { if ((out.at(-1) + ' ' + w).trim().length > 17 && out.length < 2) out.push(''); out[out.length - 1] = (out.at(-1) + ' ' + w).trim(); }
+  if (out.at(-1).length > 17) out[out.length - 1] = out.at(-1).slice(0, 16) + '…'; return out;
+}
+function layout(nodes) {
+  const kids = {}; Object.values(nodes).forEach(n => (kids[n.parent] ??= []).push(n));
+  let leaf = 0;
+  const place = (n => { const k = kids[n.id] || []; k.forEach(place); n.x = k.length ? (k[0].x + k[k.length - 1].x) / 2 : leaf++; }); const roots = Object.values(nodes).filter(n => !n.parent); roots.forEach(place);
+  if (roots.length > 1 && roots.length === leaf) { roots.forEach((n, i) => { n.x = i % 9; n.depth = Math.floor(i / 9); }); return 9; }  // flat runs (audit): wrap into rows
+  return leaf;
+}
+function draw() {
+  const N = run.nodes; if (!N.n0) return;
+  const A = rp >= 0 ? full.nodes : N, leaves = layout(A), W = 94, H = 134, maxD = Math.max(...Object.values(A).map(n => n.depth));
+  if (rp >= 0) for (const n of Object.values(N)) n.x = A[n.id].x;
+  const px = n => 62 + n.x * W, py = n => 60 + n.depth * H, svg = document.getElementById('tree');
+  svg.setAttribute('width', 140 + leaves * W); svg.setAttribute('height', 170 + maxD * H);
+  const live = Object.values(N).filter(n => n.status === 'promoted' && n.val_mean != null).sort((a, b) => a.val_mean - b.val_mean)[0];
+  run.champion ??= live?.id;
+  const path = new Set(); for (let c = N[run.champion]; c; c = N[c.parent]) path.add(c.id);
+  let h = '';
+  for (const n of Object.values(N)) if (n.parent) { const p = N[n.parent];
+    h += `<path class="edge ${path.has(n.id) ? 'win' : ''}" d="M${px(p)} ${py(p) + 66} C${px(p)} ${py(p) + 96} ${px(n)} ${py(n) - 66} ${px(n)} ${py(n) - 30}"/>`; }
+  for (const n of Object.values(N)) {
+    const v = n.val_mean != null ? n.val_mean.toFixed(3) : '—';
+    h += `<g class="node ${sel === n.id ? 'sel' : ''}" data-id="${n.id}" transform="translate(${px(n)},${py(n)})">
+      <circle class="ring" r="38"/>${capy(n.status, run.champion === n.id)}
+      <circle cx="-26" cy="-14" r="6" fill="${COL[n.status]}"/>
+      <text y="36" text-anchor="middle"><tspan font-weight="700">${esc(n.name)}</tspan> ${v}</text>
+      ${two(n.title || '').map((l, i) => `<text y="${49 + 11 * i}" text-anchor="middle" style="fill:var(--mut);font-size:10px">${esc(l)}</text>`).join('')}</g>`;
+  }
+  svg.innerHTML = h;
+  svg.querySelectorAll('.node').forEach(g => g.onclick = () => { sel = g.dataset.id; draw(); });
+  const c = Object.values(N), cnt = s => c.filter(n => n.status === s).length, champ = N[run.champion] || N.n0;
+  document.getElementById('stats').innerHTML =
+    `<span class="pill">GPU runs <b>${run.gpu_runs}</b></span><span class="pill">capybaras <b>${c.length}</b></span>
+     <span class="pill">promoted <b>${cnt('promoted') - 1}</b></span><span class="pill">rolled back <b>${c.length - cnt('promoted') - cnt('running') - cnt('new')}</b></span>
+     <span class="pill">val <b>${N.n0.val_mean?.toFixed(3)} → ${champ.val_mean?.toFixed(3)}</b></span>`;
+  if (run.aa && !sel) document.getElementById('detail').innerHTML = `<h2>A/A noise study</h2><p>The same snapshot forked ${run.aa.vals.length} times; only the seed differs, so every "edit" is a null edit.</p>
+    <table><tr><th>seed-to-seed sd</th><td>${run.aa.sd.toFixed(4)}</td></tr><tr><th>best-to-worst range</th><td>${run.aa.range.toFixed(4)}</td></tr>
+    <tr><th>null edits accepted by keep-if-better (1 seed)</th><td>${(100 * run.aa.greedy_false_accept).toFixed(0)}%</td></tr>
+    <tr><th>null edits accepted by the Welch gate (4 seeds)</th><td>${(100 * run.aa.gate_false_accept).toFixed(1)}%</td></tr></table>`;
+  else if (run.final && !sel) document.getElementById('detail').innerHTML = `<h2>Hidden test, fresh seeds</h2><table><tr><th>arm</th><th>claimed val</th><th>test mean ± sd</th></tr>` +
+    Object.entries(run.final).map(([k, v]) => `<tr><td>${esc(k)}</td><td>${v.claimed_val.toFixed(4)}</td><td>${v.test_mean.toFixed(4)} ± ${v.test_sd.toFixed(4)}</td></tr>`).join('') + '</table>';
+  else detail(N[sel] || champ);
+  document.getElementById('log').innerHTML = run.events.slice().reverse().map(e => `<div><b>${e.t}s</b> ${esc(e.msg)}</div>`).join('');
+}
+function detail(n) {
+  const g = n.gate, rows = n.runs.map(r => `<tr><td>${esc(r.seed)}</td><td>${r.ok ? (+r.val).toFixed(4) : 'fail'}</td><td>${esc(r.train_s)}</td></tr>`).join('');
+  document.getElementById('detail').innerHTML = `<h2>${esc(n.name)} · ${esc(n.title)}</h2>
+    <span class="tag" style="background:${COL[n.status]}">${n.status.replace('_', ' ')}</span> <small>depth ${n.depth} · snapshot ${esc(n.snapshot || '')}</small>
+    <p>${esc(n.hypothesis)}</p>
+    ${g ? `<p><b>Gate vs parent:</b> Δval ${g.delta.toFixed(4)}${g.p != null ? `, one-sided Welch p ${g.p < 0.001 ? '&lt; 0.001' : '= ' + g.p.toFixed(3)}` : ' (single seed, no test)'}</p>` : ''}
+    <table><tr><th>seed</th><th>val loss</th><th>train s</th></tr>${rows}</table>
+    ${n.runs.find(r => r.error) ? `<pre>${esc(n.runs.find(r => r.error).error)}</pre>` : ''}
+    <details><summary>train.py in this snapshot</summary><pre>${esc(n.code)}</pre></details>`;
+}
+async function tick() {
+  try { if (!cur) await loadRuns(); if (cur && rp < 0) { run = full = await (await fetch('api/run/' + cur)).json(); draw(); } } catch (e) { console.log(e); }
+}
+loadRuns().then(tick).then(() => { if (new URLSearchParams(location.search).has('replay')) replay(); }); setInterval(tick, 3000); setInterval(loadRuns, 15000);
+</script>
+</body>
+</html>
